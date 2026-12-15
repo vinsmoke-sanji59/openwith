@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/guanzilan/openwith/internal/domain"
 	"github.com/guanzilan/openwith/internal/platform"
@@ -351,5 +352,163 @@ func TestApplyFilterKeepsCursorVisible(t *testing.T) {
 	rows := m.visibleRows()
 	if m.cursor < m.offset || m.cursor >= m.offset+rows {
 		t.Errorf("选中行不在可视区: cursor=%d offset=%d rows=%d", m.cursor, m.offset, rows)
+	}
+}
+
+func TestHelpPanel(t *testing.T) {
+	m := load(newTestModel())
+	m.width, m.height = 100, 34
+	m.showHelp = true
+	v := m.View()
+	for _, want := range []string{"快捷键", "↑ ↓", "PgUp PgDn", "/", "Enter", "d", "a", "?", "q", "Ctrl-C", "导航", "修改", "其他", "提示"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("帮助面板缺少 %q", want)
+		}
+	}
+	// 打开/关闭
+	m2 := load(newTestModel())
+	u, _ := m2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+	m2 = u.(Model)
+	if !m2.showHelp {
+		t.Fatal("? 应打开帮助")
+	}
+	u, _ = m2.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m2 = u.(Model)
+	if m2.showHelp {
+		t.Fatal("Esc 应关闭帮助")
+	}
+	t.Log("\n" + v)
+}
+
+func lipglossWidth(s string) int { return lipgloss.Width(s) }
+
+func TestHintBarFitsWidth(t *testing.T) {
+	for _, w := range []int{20, 24, 40, 60, 80, 120} {
+		m := newTestModel()
+		m.width = w
+		line := renderHints(listHints, m.contentWidth())
+		if lipglossWidth(line) > m.contentWidth() {
+			t.Errorf("width %d: 提示行超过内容宽 (%d > %d)", w, lipglossWidth(line), m.contentWidth())
+		}
+		if lipglossWidth(line) > w {
+			t.Errorf("width %d: 提示行超过终端宽 (%d)", w, lipglossWidth(line))
+		}
+	}
+}
+
+func TestHelpFitsTerminal(t *testing.T) {
+	for _, size := range [][2]int{{40, 24}, {80, 24}, {110, 30}, {30, 20}, {40, 8}, {40, 5}, {40, 4}} {
+		m := load(newTestModel())
+		m.width, m.height = size[0], size[1]
+		m.showHelp = true
+		v := strings.TrimSuffix(m.View(), "\n")
+		lines := strings.Split(v, "\n")
+		if len(lines) > m.height {
+			t.Errorf("%dx%d: %d 行超过终端高度", size[0], size[1], len(lines))
+		}
+		for i, l := range lines {
+			if lipglossWidth(l) > m.contentWidth() {
+				t.Errorf("%dx%d: 第 %d 行超宽 %d > %d", size[0], size[1], i, lipglossWidth(l), m.contentWidth())
+			}
+		}
+		// 极矮终端（<=4 行）只输出提示行，不要求标题
+		if size[1] > 4 && !strings.Contains(v, "快捷键") {
+			t.Errorf("%dx%d: 首屏应包含标题", size[0], size[1])
+		}
+	}
+}
+
+func TestHelpScrollClamps(t *testing.T) {
+	m := load(newTestModel())
+	m.width, m.height = 80, 20
+	m.showHelp = true
+
+	u, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = u.(Model)
+	if m.helpOffset != 1 {
+		t.Fatalf("down 后 offset=%d, want 1", m.helpOffset)
+	}
+	for i := 0; i < 20; i++ {
+		u, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+		m = u.(Model)
+	}
+	maxOffset := helpLineCount() - m.helpVisible()
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	if m.helpOffset != maxOffset {
+		t.Errorf("offset=%d, want clamp %d", m.helpOffset, maxOffset)
+	}
+	for i := 0; i < 20; i++ {
+		u, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+		m = u.(Model)
+	}
+	if m.helpOffset != 0 {
+		t.Errorf("pgup 应回到 0, got %d", m.helpOffset)
+	}
+}
+
+func TestHelpBlocksWriteKeys(t *testing.T) {
+	m := load(newTestModel())
+	m.showHelp = true
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd != nil {
+		t.Error("帮助面板内 Enter 不应发起候选查询")
+	}
+	u, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = u.(Model)
+	if cmd != nil || m.syncing {
+		t.Error("帮助面板内 a 不应发起写入")
+	}
+	if m.mode != modeList {
+		t.Errorf("帮助面板内不应切换模式, mode=%v", m.mode)
+	}
+}
+
+func TestQuestionMarkTypableInSearch(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	m = u.(Model)
+	if m.mode != modeSearch {
+		t.Fatal("应进入搜索模式")
+	}
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+	m = u.(Model)
+	if m.showHelp {
+		t.Error("搜索模式下 ? 应作为输入，而不是打开帮助")
+	}
+	if !strings.Contains(m.search.Value(), "?") {
+		t.Errorf("搜索框应包含 ?, got %q", m.search.Value())
+	}
+}
+
+func TestDetailRowHasSource(t *testing.T) {
+	m := load(newTestModel())
+	if v := m.View(); !strings.Contains(v, "来源 user") {
+		t.Errorf("详情行缺少来源:\n%s", v)
+	}
+}
+
+func TestPadRightWideChars(t *testing.T) {
+	cases := []struct {
+		s string
+		w int
+	}{
+		{"首次", 10},
+		{"Ctrl-C", 12},
+		{"拒绝", 12},
+	}
+	for _, c := range cases {
+		got := padRight(c.s, c.w)
+		if lipglossWidth(got) != c.w {
+			t.Errorf("padRight(%q, %d) 宽度 = %d", c.s, c.w, lipglossWidth(got))
+		}
+	}
+}
+
+func TestTwoColsNarrowClips(t *testing.T) {
+	got := twoCols(strings.Repeat("a", 40), "right", 20)
+	if lipglossWidth(got) > 20 {
+		t.Errorf("twoCols 超宽: %d > 20", lipglossWidth(got))
 	}
 }

@@ -120,6 +120,28 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// 强制退出：中断等待中的系统弹窗（结果未确认，下次启动可复核）。
 		return m, tea.Quit
 	}
+	if m.showHelp {
+		switch k {
+		case "?", "esc", "q":
+			m.showHelp = false
+		case "up", "k":
+			if m.helpOffset > 0 {
+				m.helpOffset--
+			}
+		case "down", "j":
+			if m.helpOffset < helpLineCount() {
+				m.helpOffset++
+			}
+			m.clampHelp()
+		case "pgup":
+			m.helpOffset -= m.helpVisible()
+			m.clampHelp()
+		case "pgdown":
+			m.helpOffset += m.helpVisible()
+			m.clampHelp()
+		}
+		return m, nil
+	}
 
 	switch m.mode {
 	case modeSearch:
@@ -177,6 +199,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	default: // modeList
 		switch k {
+		case "?":
+			m.showHelp = true
+			m.helpOffset = 0
+			return m, nil
 		case "q":
 			if m.syncing {
 				m.status = "⏳ 写入进行中，请稍候（Ctrl-C 可强制退出）"

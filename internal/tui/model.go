@@ -72,6 +72,9 @@ type Model struct {
 
 	// keepWriteStatus：写入结果不能被紧随其后的 reload 覆盖。
 	keepWriteStatus bool
+	// showHelp / helpOffset：? 打开的帮助面板与滚动位置。
+	showHelp   bool
+	helpOffset int
 
 	status    string
 	statusErr bool
