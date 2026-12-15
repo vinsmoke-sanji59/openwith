@@ -76,6 +76,9 @@ type Model struct {
 	showHelp   bool
 	helpOffset int
 
+	// pendingFocus：写入/刷新后要把光标定位到该 target（按 target.String() 匹配）。
+	pendingFocus string
+
 	status    string
 	statusErr bool
 }
@@ -240,7 +243,7 @@ func (m Model) expectedFor(b domain.Binding) (string, bool) {
 }
 
 func (m Model) visibleRows() int {
-	rows := m.height - 12
+	rows := m.height - 13
 	if rows < 3 {
 		rows = 3
 	}

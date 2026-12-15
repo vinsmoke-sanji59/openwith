@@ -240,13 +240,19 @@ func TestEmptyListAndResize(t *testing.T) {
 		u, _ = m.Update(k)
 		m = u.(Model)
 	}
+	if v := m.View(); !strings.Contains(v, "没有匹配项") {
+		t.Errorf("空列表 View 缺提示: %q", v)
+	}
 	u, _ = m.Update(tea.WindowSizeMsg{Width: 10, Height: 4})
 	m = u.(Model)
 	if m.visibleRows() < 3 {
 		t.Errorf("visibleRows = %d, want >= 3", m.visibleRows())
 	}
-	if v := m.View(); !strings.Contains(v, "没有匹配项") {
-		t.Errorf("空列表 View 缺提示: %q", v)
+	// 极窄终端下不 panic，行宽被 clip 到终端宽度
+	for _, l := range strings.Split(strings.TrimSuffix(m.View(), "\n"), "\n") {
+		if lipglossWidth(l) > 10 {
+			t.Errorf("10 列超宽: %q", l)
+		}
 	}
 }
 
@@ -484,8 +490,37 @@ func TestQuestionMarkTypableInSearch(t *testing.T) {
 
 func TestDetailRowHasSource(t *testing.T) {
 	m := load(newTestModel())
+	m.width = 160 // 宽终端：所有字段都能放下
 	if v := m.View(); !strings.Contains(v, "来源 user") {
 		t.Errorf("详情行缺少来源:\n%s", v)
+	}
+	// 90 列时至少要保住「期望」这个最有用的字段
+	m.width = 90
+	v := m.View()
+	if !strings.Contains(v, "期望") {
+		t.Errorf("90 列时详情行应保留期望字段:\n%s", v)
+	}
+	for _, l := range strings.Split(v, "\n") {
+		if lipglossWidth(l) > m.width {
+			t.Errorf("90 列下有行超宽: %q", l)
+		}
+	}
+}
+
+func TestJoinFieldsNeverOverflows(t *testing.T) {
+	fields := []string{"详情", ".md", "Code (com.microsoft.VSCode)", "期望 com.microsoft.VSCode（一致）", "net.daringfireball.markdown", "扩展名 md", "来源 user"}
+	for w := 10; w <= 200; w += 7 {
+		got := joinFields(fields, w)
+		if lipglossWidth(got) > w {
+			t.Errorf("w=%d: 输出 %q 超宽 (%d)", w, got, lipglossWidth(got))
+		}
+	}
+	// 宽到足够时所有字段都在
+	wide := joinFields(fields, 200)
+	for _, f := range fields {
+		if !strings.Contains(wide, f) {
+			t.Errorf("宽终端缺少字段 %q: %q", f, wide)
+		}
 	}
 }
 
@@ -510,5 +545,139 @@ func TestTwoColsNarrowClips(t *testing.T) {
 	got := twoCols(strings.Repeat("a", 40), "right", 20)
 	if lipglossWidth(got) > 20 {
 		t.Errorf("twoCols 超宽: %d > 20", lipglossWidth(got))
+	}
+}
+
+func TestListViewHidesBundleID(t *testing.T) {
+	m := load(newTestModel())
+	m.cursor = 0
+	v := m.View()
+	if !strings.Contains(v, "EXT") || !strings.Contains(v, "APP") {
+		t.Errorf("缺少表头:\n%s", v)
+	}
+	if strings.Contains(v, "com.apple.TextEdit") {
+		t.Errorf("未选中项的 bundleID 不应出现在列表:\n%s", v)
+	}
+	m.cursor = 1
+	v = m.View()
+	if !strings.Contains(v, "com.apple.TextEdit") {
+		t.Errorf("选中项详情行应显示 bundleID:\n%s", v)
+	}
+}
+
+func TestWriteRefocusesItemAfterReload(t *testing.T) {
+	m := load(newTestModel())
+	m.cursor = 1 // 先停在 .txt
+	target := m.items[0].Target
+
+	u, _ := m.Update(setDoneMsg{
+		target: target,
+		app:    domain.App{BundleID: "com.microsoft.VSCode"},
+		res:    domain.Result{Outcome: domain.OutcomeAppliedVerified},
+	})
+	m = u.(Model)
+	u, _ = m.Update(loadedMsg{items: testBindings()})
+	m = u.(Model)
+
+	cur, ok := m.current()
+	if !ok || cur.Target != target {
+		t.Fatalf("写入后光标应回到目标项 %v, got %v", target, cur.Target)
+	}
+}
+
+func TestCandidatesSortedByName(t *testing.T) {
+	m := load(newTestModel())
+	// 当前 app（.md -> com.microsoft.VSCode, 名称 Code）排序后不在首位，验证光标仍定位到它
+	u, _ := m.Update(candidatesMsg{
+		target: m.items[0].Target,
+		apps: []domain.App{
+			{BundleID: "z.app", Name: "Zed"},
+			{BundleID: "empty.app", Name: ""},
+			{BundleID: "com.microsoft.VSCode", Name: "Code"},
+			{BundleID: "a.app", Name: "Aaa"},
+		},
+	})
+	m = u.(Model)
+	if len(m.candidates) != 4 {
+		t.Fatalf("candidates = %d", len(m.candidates))
+	}
+	gotNames := []string{m.candidates[0].Name, m.candidates[1].Name, m.candidates[2].Name, m.candidates[3].Name}
+	if gotNames[0] != "Aaa" || gotNames[1] != "Code" || gotNames[2] != "Zed" || gotNames[3] != "" {
+		t.Errorf("候选排序不对: %v", gotNames)
+	}
+	if m.candCursor != 1 || m.candidates[m.candCursor].BundleID != "com.microsoft.VSCode" {
+		t.Errorf("排序后光标应停在当前 app(Code, index 1)，got %d -> %q", m.candCursor, m.candidates[m.candCursor].BundleID)
+	}
+}
+
+func TestAllViewsFitWidth(t *testing.T) {
+	for _, w := range []int{10, 40, 56, 80, 120} {
+		m := load(newTestModel())
+		m.width, m.height = w, 24
+		check := func(name, v string) {
+			for i, l := range strings.Split(strings.TrimSuffix(v, "\n"), "\n") {
+				if lipglossWidth(l) > w {
+					t.Errorf("%s @%d 列: 第 %d 行超宽 (%d): %q", name, w, i, lipglossWidth(l), l)
+				}
+			}
+		}
+		check("list", m.View())
+
+		// 过滤无结果的空列表状态（提示行也必须被 clip）
+		u, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+		m2 := u.(Model)
+		u, _ = m2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+		m2 = u.(Model)
+		u, _ = m2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+		m2 = u.(Model)
+		u, _ = m2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+		m2 = u.(Model)
+		check("list-empty", m2.View())
+		u, _ = m2.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		m = u.(Model)
+
+		u, _ = m.Update(candidatesMsg{
+			target: m.items[0].Target,
+			apps: []domain.App{
+				{BundleID: "com.microsoft.VSCode", Name: "Code", Path: "/Applications/Visual Studio Code.app"},
+				{BundleID: "com.apple.TextEdit", Name: "TextEdit", Path: "/System/Applications/TextEdit.app"},
+			},
+		})
+		mm := u.(Model)
+		check("candidates", mm.View())
+
+		u, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		m = u.(Model)
+		m.showHelp = true
+		check("help", m.View())
+	}
+}
+
+func TestShortPath(t *testing.T) {
+	cases := map[string]string{
+		"/Applications/Visual Studio Code.app":                          "Applications",
+		"/System/Applications/Utilities/Console.app":                    "Utilities",
+		"/Applications/Xcode.app/Contents/Applications/Instruments.app": "Applications",
+		"": "-",
+	}
+	for in, want := range cases {
+		if got := shortPath(in); got != want {
+			t.Errorf("shortPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCandidatesViewShowsHeader(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(candidatesMsg{
+		target: m.items[0].Target,
+		apps:   []domain.App{{BundleID: "com.microsoft.VSCode", Name: "Code", Path: "/Applications/Visual Studio Code.app"}},
+	})
+	m = u.(Model)
+	v := m.View()
+	for _, want := range []string{"选择应用", "NAME", "BUNDLE ID", "WHERE", "Applications"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("候选页缺少 %q:\n%s", want, v)
+		}
 	}
 }

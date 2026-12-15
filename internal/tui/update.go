@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loading = false
 		if msg.err != nil {
 			m.keepWriteStatus = false
+			m.pendingFocus = ""
 			m.statusErr = true
 			m.status = "加载失败: " + msg.err.Error()
 			return m, nil
@@ -39,6 +41,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.expect = msg.expect
 		}
 		m.sortAndFilter()
+		// 写入/刷新后把光标定位回原来那一项（按 target 匹配，不依赖排序后的下标）。
+		if m.pendingFocus != "" {
+			for i, b := range m.items {
+				if b.Target.String() == m.pendingFocus {
+					m.cursor = i
+					break
+				}
+			}
+			m.pendingFocus = ""
+			m.ensureVisible()
+		}
 		// 写入结果不能被紧随其后的 reload 覆盖（否则 Denied/Timeout 一闪而过）。
 		if m.keepWriteStatus {
 			m.keepWriteStatus = false
@@ -62,6 +75,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.mode = modeCandidates
 		m.candTarget = msg.target
 		m.candidates = msg.apps
+		sort.SliceStable(m.candidates, func(i, j int) bool {
+			ni, nj := strings.ToLower(m.candidates[i].Name), strings.ToLower(m.candidates[j].Name)
+			if (ni == "") != (nj == "") {
+				return nj == ""
+			}
+			return ni < nj
+		})
 		m.candCursor = 0
 		if cur, ok := m.current(); ok {
 			for i, a := range m.candidates {
@@ -80,6 +100,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.mode = modeList
 		m.candidates = nil
 		m.keepWriteStatus = true
+		m.pendingFocus = msg.target.String()
 		switch msg.res.Outcome {
 		case domain.OutcomeAppliedVerified:
 			m.statusErr = false

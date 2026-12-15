@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -46,6 +48,92 @@ func padRight(s string, w int) string {
 		return s
 	}
 	return s + strings.Repeat(" ", gap)
+}
+
+// shortPath 只保留应用所在目录名（Applications / Utilities …），避免把表格撑爆。
+func shortPath(p string) string {
+	if p == "" {
+		return "-"
+	}
+	dir := filepath.Dir(p)
+	base := filepath.Base(dir)
+	if base == "" || base == "/" || base == "." {
+		if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(p, home) {
+			return "~" + strings.TrimPrefix(p, home)
+		}
+		return p
+	}
+	return base
+}
+
+// joinFields 按顺序拼接字段，超出 width 就停（不产生半截字段）。
+func joinFields(fields []string, width int) string {
+	sep := styleFaint.Render("  ·  ")
+	out := ""
+	for i, f := range fields {
+		cand := f
+		if i > 0 {
+			cand = out + sep + f
+		}
+		if lipgloss.Width(cand) > width {
+			break
+		}
+		out = cand
+	}
+	if out == "" && len(fields) > 0 {
+		return clip(fields[0], width)
+	}
+	return out
+}
+
+func displayApp(b domain.Binding) string {
+	if b.AppName != "" {
+		return b.AppName
+	}
+	if b.BundleID != "" {
+		return b.BundleID
+	}
+	return "(无)"
+}
+
+// candCols 是候选列表的列宽布局（窄终端自动丢掉 WHERE 列）。
+type candCols struct {
+	name  int
+	bid   int
+	where int
+}
+
+// candLayout 按终端内容宽度分配列宽：前缀固定 4 列（mark 2 + 当前标记 1 + 空格 1）。
+// width >= 16 时保证 4 + name + 1 + bid (+ 1 + where) <= width；
+// 更窄时各列取下限，输出由行级 clip 兜底（不会超出终端可见宽度）。
+func candLayout(width int) candCols {
+	avail := width - 4
+	if avail < 8 {
+		avail = 8
+	}
+	where := 0
+	if avail >= 62 {
+		where = 14
+	}
+	name := avail / 3
+	if name < 4 {
+		name = 4
+	}
+	if name > 24 {
+		name = 24
+	}
+	sep := 1
+	if where > 0 {
+		sep = 2
+	}
+	bid := avail - name - where - sep
+	if bid > 40 {
+		bid = 40
+	}
+	if bid < 4 {
+		bid = 4
+	}
+	return candCols{name: name, bid: bid, where: where}
 }
 
 func firstExt(b domain.Binding) string {
@@ -154,9 +242,9 @@ func (m Model) viewList() string {
 
 	// 搜索输入（占一行，避免与标题挤在一起）
 	if m.mode == modeSearch {
-		b.WriteString("搜索  " + m.search.View() + "\n")
+		b.WriteString(clip("搜索  "+m.search.View(), width) + "\n")
 	} else if m.query != "" {
-		b.WriteString(styleDim.Render("过滤  "+m.query+"   (/ 修改，Esc 清空)") + "\n")
+		b.WriteString(clip(styleDim.Render("过滤  "+m.query+"   (/ 修改，Esc 清空)"), width) + "\n")
 	}
 
 	// 列表
@@ -165,28 +253,33 @@ func (m Model) viewList() string {
 	if end > len(m.items) {
 		end = len(m.items)
 	}
+	extW, appW := 12, width-16
+	if width < 34 {
+		extW, appW = 8, width-12
+	}
+	if appW < 8 {
+		appW = 8
+	}
+	b.WriteString(clip(styleFaint.Render("  "+padRight("EXT", extW)+" "+padRight("APP", appW)), width) + "\n")
 	for i := m.offset; i < end; i++ {
 		bb := m.items[i]
 		ext := "-"
 		if e := firstExt(bb); e != "" {
 			ext = "." + e
 		}
-		app := bb.AppName
-		if app == "" {
-			app = bb.BundleID
-		}
-		if app == "" {
-			app = "(无)"
-		}
-		line := padRight(ext, 10) + " " + padRight(app+" ("+bb.BundleID+")", 46)
+		prefix := "  "
 		if i == m.cursor {
-			b.WriteString(styleSelected.Render(clip("▶ "+line, width)) + "\n")
+			prefix = "▶ "
+		}
+		line := prefix + padRight(ext, extW) + " " + padRight(displayApp(bb), appW)
+		if i == m.cursor {
+			b.WriteString(styleSelected.Render(clip(line, width)) + "\n")
 		} else {
-			b.WriteString(clip("  "+line, width) + "\n")
+			b.WriteString(clip(line, width) + "\n")
 		}
 	}
 	if len(m.items) == 0 {
-		b.WriteString(styleDim.Render("  (没有匹配项 — 按 / 换个关键词，或 Esc 清空)") + "\n")
+		b.WriteString(clip(styleDim.Render("  (没有匹配项 — 按 / 换个关键词，或 Esc 清空)"), width) + "\n")
 	}
 
 	b.WriteString(styleFaint.Render(strings.Repeat("─", width)) + "\n")
@@ -204,8 +297,17 @@ func (m Model) viewList() string {
 				expect += "（一致）"
 			}
 		}
-		b.WriteString(clip(fmt.Sprintf("详情  %s  ·  %s  ·  扩展名 %s  ·  来源 %s  ·  期望 %s",
-			orDash("."+firstExt(bb)), bb.UTI, exts, bb.Source, expect), width) + "\n")
+		// 按「重要 → 次要」顺序拼字段，放不下的直接不显示（避免在中间被截断成半个词）。
+		fields := []string{
+			"详情",
+			orDash("." + firstExt(bb)),
+			displayApp(bb) + " (" + orDash(bb.BundleID) + ")",
+			"期望 " + expect,
+			bb.UTI,
+			"扩展名 " + exts,
+			"来源 " + orDash(bb.Source),
+		}
+		b.WriteString(joinFields(fields, width) + "\n")
 	} else {
 		b.WriteString(styleDim.Render("详情  -") + "\n")
 	}
@@ -242,11 +344,10 @@ func (m Model) viewCandidates() string {
 	width := m.contentWidth()
 	cur, _ := m.current()
 
-	b.WriteString(styleTitle.Render("选择应用") + "  " + m.candTarget.String())
-	b.WriteString("\n")
-	b.WriteString(styleDim.Render("当前: "+orDash(cur.BundleID)) + "\n\n")
+	b.WriteString(clip(styleTitle.Render("选择应用")+"  "+m.candTarget.String(), width) + "\n")
+	b.WriteString(clip(styleDim.Render("当前: "+orDash(cur.BundleID)), width) + "\n\n")
 
-	rows := m.height - 10
+	rows := m.height - 12
 	if rows < 3 {
 		rows = 3
 	}
@@ -258,6 +359,12 @@ func (m Model) viewCandidates() string {
 	if end > len(m.candidates) {
 		end = len(m.candidates)
 	}
+	c := candLayout(width)
+	hdr := "    " + padRight("NAME", c.name) + " " + padRight("BUNDLE ID", c.bid)
+	if c.where > 0 {
+		hdr += " " + padRight("WHERE", c.where)
+	}
+	b.WriteString(styleFaint.Render(clip(hdr, width)) + "\n")
 	for i := start; i < end; i++ {
 		a := m.candidates[i]
 		mark := "  "
@@ -268,11 +375,14 @@ func (m Model) viewCandidates() string {
 		if cur.BundleID == a.BundleID {
 			curMark = "*"
 		}
-		line := fmt.Sprintf("%s%s ", mark, curMark) + padRight(orDash(a.Name), 22) + " " + padRight(a.BundleID, 30) + " " + styleDim.Render(a.Path)
+		line := mark + curMark + " " + padRight(orDash(a.Name), c.name) + " " + padRight(a.BundleID, c.bid)
+		if c.where > 0 {
+			line += " " + padRight(styleDim.Render(shortPath(a.Path)), c.where)
+		}
 		if i == m.candCursor {
-			b.WriteString(styleSelected.Render(line) + "\n")
+			b.WriteString(styleSelected.Render(clip(line, width)) + "\n")
 		} else {
-			b.WriteString(line + "\n")
+			b.WriteString(clip(line, width) + "\n")
 		}
 	}
 	b.WriteString("\n")
@@ -309,7 +419,7 @@ func (m Model) viewHelp() string {
 		b.WriteString(clip(l, width) + "\n")
 	}
 	if len(lines) > visible {
-		b.WriteString(styleFaint.Render(fmt.Sprintf("  %d/%d  ↑↓ 滚动", end, len(lines))) + "\n")
+		b.WriteString(clip(styleFaint.Render(fmt.Sprintf("  %d/%d  ↑↓ 滚动", end, len(lines))), width) + "\n")
 	}
 	b.WriteString(styleFaint.Render(strings.Repeat("─", width)) + "\n")
 	b.WriteString(renderHints(helpHints, width))
