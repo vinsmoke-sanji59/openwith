@@ -956,31 +956,26 @@ func TestNoMiddleDotAndColHeader(t *testing.T) {
 		t.Errorf("列表页仍有中点分隔符:\n%s", v)
 	}
 	lines := strings.Split(v, "\n")
-	found := false
+	hdrLine := -1
 	for i, l := range lines {
-		if strings.Contains(l, "EXT") && strings.Contains(l, "APP") && i+1 < len(lines) && strings.Contains(lines[i+1], "──") {
-			found = true
+		if strings.Contains(l, "EXT") && strings.Contains(l, "APP") {
+			hdrLine = i
 		}
 	}
-	if !found {
-		t.Errorf("列头下缺少分隔线:\n%s", v)
+	if hdrLine < 0 {
+		t.Errorf("缺少列头:\n%s", v)
+	}
+	if hdrLine+1 >= len(lines) || strings.Contains(lines[hdrLine+1], "──") {
+		t.Errorf("列头下不应再有额外分隔线")
 	}
 	u, _ := m.Update(candidatesMsg{target: m.items[0].Target, apps: []domain.App{{BundleID: "a.b", Name: "App", Path: "/Applications/App.app"}}})
 	mm := u.(Model)
 	if strings.Contains(mm.View(), "·") {
 		t.Errorf("候选页仍有中点分隔符:\n%s", mm.View())
 	}
-	// 候选页列头下也应有分隔线
 	cv := mm.View()
-	cLines := strings.Split(cv, "\n")
-	cFound := false
-	for i, l := range cLines {
-		if strings.Contains(l, "NAME") && strings.Contains(l, "BUNDLE ID") && i+1 < len(cLines) && strings.Contains(cLines[i+1], "──") {
-			cFound = true
-		}
-	}
-	if !cFound {
-		t.Errorf("候选页列头下缺少分隔线:\n%s", cv)
+	if !strings.Contains(cv, "NAME") || !strings.Contains(cv, "BUNDLE ID") {
+		t.Errorf("候选页缺少列头:\n%s", cv)
 	}
 	mm.showHelp = true
 	if strings.Contains(mm.View(), "·") {
@@ -996,5 +991,131 @@ func TestNoMiddleDotAndColHeader(t *testing.T) {
 	}
 	if !strings.Contains(l20[19], "退出") {
 		t.Errorf("20 行终端: 底栏未贴底 %q", l20[19])
+	}
+}
+
+func TestListColumnsAligned(t *testing.T) {
+	items := []domain.Binding{
+		{Target: domain.Target{Kind: domain.KindUTI, Value: "public.md"}, UTI: "public.md", Extensions: []string{"md"}, BundleID: "x.y", AppName: "Code", AppPath: "/Applications/Code.app"},
+		{Target: domain.Target{Kind: domain.KindUTI, Value: "com.apple.accessoryinfo"}, UTI: "com.apple.accessoryinfo", Extensions: []string{"accessoryinfo"}, BundleID: "a.b", AppName: "TextEdit", AppPath: "/Applications/TextEdit.app"},
+		{Target: domain.Target{Kind: domain.KindUTI, Value: "public.long"}, UTI: "public.long", Extensions: []string{"averyveryverylongextensionname"}, BundleID: "c.d", AppName: "LongApp", AppPath: "/Applications/LongApp.app"},
+	}
+	m := newTestModel()
+	m.width, m.height = 100, 24
+	u, _ := m.Update(loadedMsg{items: items})
+	m = u.(Model)
+	lines := strings.Split(m.View(), "\n")
+	want := []struct{ ext, app string }{
+		{".md", "Code"},
+		{".accessoryinfo", "TextEdit"},
+		{".averyvery", "LongApp"}, // 超长扩展名会被截断
+	}
+	col := -1
+	for _, w := range want {
+		found := false
+		for _, l := range lines {
+			if strings.Contains(l, w.ext) && strings.Contains(l, w.app) {
+				idx := strings.Index(l, w.app)
+				disp := lipglossWidth(l[:idx])
+				if col == -1 {
+					col = disp
+				} else if disp != col {
+					t.Errorf("APP 列未对齐: %q 的 %q 在第 %d 列, 期望 %d", l, w.app, disp, col)
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("找不到行 %q / %q:\n%s", w.ext, w.app, strings.Join(lines, "\n"))
+		}
+	}
+	if col < 0 {
+		t.Fatal("未能定位 APP 列")
+	}
+}
+
+func TestListColumnsAlignedVariousWidths(t *testing.T) {
+	items := []domain.Binding{
+		{Target: domain.Target{Kind: domain.KindUTI, Value: "public.md"}, UTI: "public.md", Extensions: []string{"md"}, BundleID: "x.y", AppName: "Code", AppPath: "/Applications/Code.app"},
+		{Target: domain.Target{Kind: domain.KindUTI, Value: "com.apple.accessoryinfo"}, UTI: "com.apple.accessoryinfo", Extensions: []string{"accessoryinfo"}, BundleID: "a.b", AppName: "TextEdit", AppPath: "/Applications/TextEdit.app"},
+		{Target: domain.Target{Kind: domain.KindUTI, Value: "public.long"}, UTI: "public.long", Extensions: []string{"averyveryverylongextensionname"}, BundleID: "c.d", AppName: "LongApp", AppPath: "/Applications/LongApp.app"},
+	}
+	for _, w := range []int{20, 40, 100} {
+		m := newTestModel()
+		m.width, m.height = w, 24
+		u, _ := m.Update(loadedMsg{items: items})
+		m = u.(Model)
+		lines := strings.Split(m.View(), "\n")
+		if len(lines) != 24 {
+			t.Errorf("w=%d: 行数 %d != 24", w, len(lines))
+		}
+		for _, l := range lines {
+			if lipglossWidth(l) > m.contentWidth() {
+				t.Errorf("w=%d 行超宽 %d: %q", w, lipglossWidth(l), l)
+			}
+		}
+		// 仅当内容宽度足够显示完整 APP 名时验证对齐
+		if m.contentWidth() >= 40 {
+			col := -1
+			for _, app := range []string{"Code", "TextEdit", "LongApp"} {
+				for _, l := range lines {
+					if idx := strings.Index(l, app); idx >= 0 && !strings.Contains(l, "详情") {
+						d := lipglossWidth(l[:idx])
+						if col == -1 {
+							col = d
+						} else if d != col {
+							t.Errorf("w=%d: %q 在第 %d 列, 期望 %d", w, app, d, col)
+						}
+						break
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestListHeightWithSearchLine(t *testing.T) {
+	for _, h := range []int{20, 24} {
+		m := load(newTestModel())
+		m.width, m.height = 80, h
+		m.query = "md"
+		m.applyFilter()
+		lines := strings.Split(m.View(), "\n")
+		if len(lines) != h {
+			t.Errorf("h=%d 带搜索行: 行数 %d != %d", h, len(lines), h)
+		}
+		if !strings.Contains(lines[len(lines)-1], "退出") {
+			t.Errorf("h=%d 带搜索行: 底栏未贴底 %q", h, lines[len(lines)-1])
+		}
+	}
+}
+
+func TestCandidatesHeightAtWidths(t *testing.T) {
+	for _, w := range []int{20, 40, 80} {
+		for _, h := range []int{20, 24} {
+			m := load(newTestModel())
+			m.width, m.height = w, h
+			u, _ := m.Update(candidatesMsg{
+				target: m.items[0].Target,
+				apps:   []domain.App{{BundleID: "com.microsoft.VSCode", Name: "Code", Path: "/Applications/Code.app"}},
+			})
+			mm := u.(Model)
+			lines := strings.Split(mm.View(), "\n")
+			if len(lines) != h {
+				t.Errorf("w=%d h=%d: 行数 %d != %d", w, h, len(lines), h)
+			}
+			for _, l := range lines {
+				if lipglossWidth(l) > mm.contentWidth() {
+					t.Errorf("w=%d h=%d: 超宽 %d: %q", w, h, lipglossWidth(l), l)
+				}
+			}
+			if w >= 40 && !strings.Contains(lines[len(lines)-1], "返回") {
+				t.Errorf("w=%d h=%d: 底栏未贴底 %q", w, h, lines[len(lines)-1])
+			}
+			if !strings.Contains(lines[len(lines)-1], "↑↓") {
+				t.Errorf("w=%d h=%d: 底栏缺少提示 %q", w, h, lines[len(lines)-1])
+			}
+		}
 	}
 }

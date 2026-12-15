@@ -23,8 +23,7 @@ var (
 	styleKey      = lipgloss.NewStyle().Foreground(lipgloss.Color("231")).Background(lipgloss.Color("238")).Padding(0, 1)
 	styleKeyDesc  = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 	styleHelpKey  = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
-	styleColHdr   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("255"))
-	styleColSep   = lipgloss.NewStyle().Foreground(lipgloss.Color("238"))
+	styleColHdr   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("231")).Background(lipgloss.Color("238"))
 	styleExt      = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
 )
 
@@ -53,6 +52,17 @@ func padRight(s string, w int) string {
 		return s
 	}
 	return s + strings.Repeat(" ", gap)
+}
+
+// fit 裁剪到 w 列并补齐到恰好 w 列，保证多列跨行对齐。
+func fit(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) > w {
+		s = lipgloss.NewStyle().MaxWidth(w).Render(s)
+	}
+	return s + strings.Repeat(" ", w-lipgloss.Width(s))
 }
 
 // joinFields 按顺序拼接字段，超出 width 就停（不产生半截字段）。
@@ -268,16 +278,24 @@ func (m Model) viewList() string {
 		lines = append(lines, clip(styleDim.Render("过滤  "+m.query+"   (/ 修改，Esc 清空)"), width))
 	}
 
-	extW, appW := 12, width-16
-	if width < 34 {
-		extW, appW = 8, width-12
+	// 扩展名列宽按实际数据动态计算（上限 18），保证 APP 列在所有行同一起点
+	extW := 6
+	for _, b := range m.items {
+		if e := firstExt(b); e != "" {
+			if l := lipgloss.Width("." + e); l > extW {
+				extW = l
+			}
+		}
 	}
+	if extW > 18 {
+		extW = 18
+	}
+	appW := width - 2 - extW - 1
 	if appW < 8 {
 		appW = 8
 	}
-	// 列头：亮色加粗 + 下面一条细线，和内容行区分开
-	lines = append(lines, clip(styleColHdr.Render("  "+padRight("EXT", extW)+" "+padRight("APP", appW)), width))
-	lines = append(lines, clip(styleColSep.Render("  "+strings.Repeat("─", extW)+" "+strings.Repeat("─", appW)), width))
+	// 列头：整行色带（白字深底），和内容行明显区分
+	lines = append(lines, styleColHdr.Render(fit("  "+fit("EXT", extW)+" "+fit("APP", appW), width)))
 
 	// footer = 分隔线 + 详情 + 状态 + 提示
 	const footer = 4
@@ -306,10 +324,10 @@ func (m Model) viewList() string {
 				ext = "." + e
 			}
 			if i == m.cursor {
-				plain := "▶ " + padRight(ext, extW) + " " + padRight(displayApp(bb), appW)
+				plain := "▶ " + fit(ext, extW) + " " + fit(displayApp(bb), appW)
 				lines = append(lines, styleSelected.Render(clip(plain, width)))
 			} else {
-				line := "  " + padRight(styleExt.Render(ext), extW) + " " + padRight(displayApp(bb), appW)
+				line := "  " + styleExt.Render(fit(ext, extW)) + " " + fit(displayApp(bb), appW)
 				lines = append(lines, clip(line, width))
 			}
 			shown++
@@ -394,20 +412,17 @@ func (m Model) viewCandidates() string {
 
 	// footer = 空行 + 提示/状态
 	const footer = 2
-	avail := m.height - len(lines) - 2 - footer
+	avail := m.height - len(lines) - 1 - footer
 	if avail < 1 {
 		avail = 1
 	}
 
 	c := candLayout(width)
-	hdr := "    " + padRight("NAME", c.name) + " " + padRight("BUNDLE ID", c.bid)
-	sepLine := "    " + strings.Repeat("─", c.name) + " " + strings.Repeat("─", c.bid)
+	hdr := "    " + fit("NAME", c.name) + " " + fit("BUNDLE ID", c.bid)
 	if c.where > 0 {
-		hdr += " " + padRight("WHERE", c.where)
-		sepLine += " " + strings.Repeat("─", c.where)
+		hdr += " " + fit("WHERE", c.where)
 	}
-	lines = append(lines, clip(styleColHdr.Render(hdr), width))
-	lines = append(lines, clip(styleColSep.Render(sepLine), width))
+	lines = append(lines, styleColHdr.Render(fit(hdr, width)))
 
 	shown := 0
 	if len(m.candView) == 0 {
@@ -432,9 +447,9 @@ func (m Model) viewCandidates() string {
 			if cur.BundleID == a.BundleID {
 				curMark = "*"
 			}
-			line := mark + curMark + " " + padRight(orDash(a.Name), c.name) + " " + padRight(a.BundleID, c.bid)
+			line := mark + curMark + " " + fit(orDash(a.Name), c.name) + " " + fit(a.BundleID, c.bid)
 			if c.where > 0 {
-				line += " " + padRight(styleDim.Render(shortPath(a.Path)), c.where)
+				line += " " + styleDim.Render(fit(shortPath(a.Path), c.where))
 			}
 			if i == m.candCursor {
 				lines = append(lines, styleSelected.Render(clip(line, width)))
