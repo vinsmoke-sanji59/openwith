@@ -1,3 +1,8 @@
 /build/
 *.test
+*.log
+*.out
+coverage.txt
 .DS_Store
+.idea/
+.vscode/
