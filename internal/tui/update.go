@@ -82,9 +82,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return ni < nj
 		})
+		m.candQuery = ""
+		m.candFiltering = false
+		m.candView = m.candidates
 		m.candCursor = 0
 		if cur, ok := m.current(); ok {
-			for i, a := range m.candidates {
+			for i, a := range m.candView {
 				if a.BundleID == cur.BundleID {
 					m.candCursor = i
 					break
@@ -99,6 +102,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncing = false
 		m.mode = modeList
 		m.candidates = nil
+		m.candView = nil
+		m.candQuery = ""
+		m.candFiltering = false
 		m.keepWriteStatus = true
 		m.pendingFocus = msg.target.String()
 		switch msg.res.Outcome {
@@ -188,7 +194,37 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case modeCandidates:
+		// 候选页内的搜索输入
+		if m.candFiltering {
+			switch k {
+			case "esc":
+				m.candFiltering = false
+				m.candQuery = ""
+				m.search.SetValue("")
+				m.search.Blur()
+				m.applyCandFilter()
+				return m, nil
+			case "enter":
+				m.candFiltering = false
+				m.candQuery = strings.TrimSpace(m.search.Value())
+				m.search.Blur()
+				m.candCursor = 0
+				m.applyCandFilter()
+				return m, nil
+			}
+			var cmd tea.Cmd
+			m.search, cmd = m.search.Update(msg)
+			m.candQuery = strings.TrimSpace(m.search.Value())
+			m.candCursor = 0
+			m.applyCandFilter()
+			return m, cmd
+		}
 		switch k {
+		case "/":
+			m.candFiltering = true
+			m.search.Focus()
+			m.search.SetValue(m.candQuery)
+			return m, nil
 		case "esc", "q":
 			if m.syncing {
 				m.status = "⏳ 正在写入，请稍候（Ctrl-C 可强制退出）"
@@ -196,20 +232,22 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.mode = modeList
 			m.candidates = nil
+			m.candView = nil
+			m.candQuery = ""
 			return m, nil
 		case "up", "k":
 			if m.candCursor > 0 {
 				m.candCursor--
 			}
 		case "down", "j":
-			if m.candCursor < len(m.candidates)-1 {
+			if m.candCursor < len(m.candView)-1 {
 				m.candCursor++
 			}
 		case "enter":
-			if m.syncing || len(m.candidates) == 0 {
+			if m.syncing || len(m.candView) == 0 {
 				return m, nil
 			}
-			app := m.candidates[m.candCursor]
+			app := m.candView[m.candCursor]
 			m.syncing = true
 			m.statusErr = false
 			m.status = fmt.Sprintf("⏳ 正在写入 %s → %s（若弹出系统确认框请点击允许）",

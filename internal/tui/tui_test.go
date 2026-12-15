@@ -245,8 +245,8 @@ func TestEmptyListAndResize(t *testing.T) {
 	}
 	u, _ = m.Update(tea.WindowSizeMsg{Width: 10, Height: 4})
 	m = u.(Model)
-	if m.visibleRows() < 3 {
-		t.Errorf("visibleRows = %d, want >= 3", m.visibleRows())
+	if m.visibleRows() < 1 {
+		t.Errorf("visibleRows = %d, want >= 1", m.visibleRows())
 	}
 	// 极窄终端下不 panic，行宽被 clip 到终端宽度
 	for _, l := range strings.Split(strings.TrimSuffix(m.View(), "\n"), "\n") {
@@ -417,8 +417,7 @@ func TestHelpFitsTerminal(t *testing.T) {
 				t.Errorf("%dx%d: 第 %d 行超宽 %d > %d", size[0], size[1], i, lipglossWidth(l), m.contentWidth())
 			}
 		}
-		// 极矮终端（<=4 行）只输出提示行，不要求标题
-		if size[1] > 4 && !strings.Contains(v, "快捷键") {
+		if !strings.Contains(v, "快捷键") {
 			t.Errorf("%dx%d: 首屏应包含标题", size[0], size[1])
 		}
 	}
@@ -679,5 +678,204 @@ func TestCandidatesViewShowsHeader(t *testing.T) {
 		if !strings.Contains(v, want) {
 			t.Errorf("候选页缺少 %q:\n%s", want, v)
 		}
+	}
+}
+
+func TestFooterStaysAtBottom(t *testing.T) {
+	cases := []struct {
+		name  string
+		items []domain.Binding
+	}{
+		{"many", testBindings()},
+		{"one", testBindings()[:1]},
+		{"empty", nil},
+	}
+	for _, c := range cases {
+		m := newTestModel()
+		u, _ := m.Update(loadedMsg{items: c.items})
+		m = u.(Model)
+		lines := strings.Split(m.View(), "\n")
+		if len(lines) != m.height {
+			t.Errorf("%s: 行数 %d != height %d", c.name, len(lines), m.height)
+		}
+		if !strings.Contains(lines[len(lines)-1], "退出") {
+			t.Errorf("%s: 底栏未贴底, last=%q", c.name, lines[len(lines)-1])
+		}
+		if !strings.Contains(lines[len(lines)-2], "共 ") {
+			t.Errorf("%s: 状态行应在底栏上一行, got %q", c.name, lines[len(lines)-2])
+		}
+	}
+}
+
+func TestFooterStaysAtBottomWithSearchLine(t *testing.T) {
+	m := load(newTestModel())
+	m.query = "md"
+	m.applyFilter()
+	lines := strings.Split(m.View(), "\n")
+	if len(lines) != m.height {
+		t.Fatalf("过滤态行数 %d != height %d", len(lines), m.height)
+	}
+	if !strings.Contains(lines[len(lines)-1], "退出") {
+		t.Errorf("底栏未贴底: %q", lines[len(lines)-1])
+	}
+}
+
+func TestCandidateSearch(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(candidatesMsg{
+		target: m.items[0].Target,
+		apps: []domain.App{
+			{BundleID: "com.microsoft.VSCode", Name: "Code"},
+			{BundleID: "com.apple.TextEdit", Name: "TextEdit"},
+			{BundleID: "dev.zed.Zed", Name: "Zed"},
+		},
+	})
+	m = u.(Model)
+
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	m = u.(Model)
+	if !m.candFiltering {
+		t.Fatal("候选页按 / 应进入过滤输入")
+	}
+	for _, r := range "zed" {
+		u, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = u.(Model)
+	}
+	if len(m.candView) != 1 || m.candView[0].BundleID != "dev.zed.Zed" {
+		t.Fatalf("过滤后 candView=%v", m.candView)
+	}
+	// 过滤输入状态下 Enter = 确认过滤，不应触发写入
+	u, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = u.(Model)
+	if m.candFiltering {
+		t.Error("Enter 后应退出过滤输入")
+	}
+	if m.syncing || cmd != nil {
+		t.Error("确认过滤的 Enter 不应触发写入")
+	}
+	if len(m.candView) != 1 {
+		t.Fatalf("确认后过滤结果丢失: %v", m.candView)
+	}
+	// 候选导航状态下的 Enter 才应用，且应用的是过滤后的那一项
+	u, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = u.(Model)
+	if cmd == nil || !m.syncing {
+		t.Fatal("候选导航状态 Enter 应触发写入")
+	}
+	if got := m.candView[m.candCursor].BundleID; got != "dev.zed.Zed" {
+		t.Errorf("应应用过滤后的候选, got %s", got)
+	}
+
+	// Esc 在过滤输入中：清空过滤并保留全部候选
+	u, _ = m.Update(setDoneMsg{target: m.candTarget, app: domain.App{BundleID: "dev.zed.Zed"}, res: domain.Result{Outcome: domain.OutcomeAppliedVerified}})
+	m = u.(Model)
+	u, _ = m.Update(candidatesMsg{target: m.items[0].Target, apps: []domain.App{
+		{BundleID: "com.microsoft.VSCode", Name: "Code"},
+		{BundleID: "dev.zed.Zed", Name: "Zed"},
+	}})
+	m = u.(Model)
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	m = u.(Model)
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	m = u.(Model)
+	if len(m.candView) != 1 {
+		t.Fatalf("过滤 z 后应剩 1 项, got %d", len(m.candView))
+	}
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = u.(Model)
+	if m.candFiltering || m.candQuery != "" || len(m.candView) != 2 {
+		t.Errorf("Esc 应清空过滤: filtering=%v q=%q view=%d", m.candFiltering, m.candQuery, len(m.candView))
+	}
+}
+
+func TestCandidatesViewHasSearchHint(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(candidatesMsg{target: m.items[0].Target, apps: []domain.App{{BundleID: "a.b", Name: "App"}}})
+	m = u.(Model)
+	v := m.View()
+	if !strings.Contains(v, "搜索") {
+		t.Errorf("候选页提示行应包含 / 搜索:\\n%s", v)
+	}
+}
+
+func TestCandidatesFooterAtBottomAndHeight(t *testing.T) {
+	for _, h := range []int{24, 20} {
+		m := load(newTestModel())
+		m.width, m.height = 80, h
+		u, _ := m.Update(candidatesMsg{
+			target: m.items[0].Target,
+			apps: []domain.App{
+				{BundleID: "a.app", Name: "A"},
+				{BundleID: "b.app", Name: "B"},
+			},
+		})
+		m = u.(Model)
+		// 带过滤行（candQuery 非空）
+		m.candQuery = "a"
+		m.applyCandFilter()
+		v := m.View()
+		lines := strings.Split(v, "\n")
+		if len(lines) != h {
+			t.Errorf("h=%d: 候选页行数 %d != %d", h, len(lines), h)
+		}
+		if !strings.Contains(lines[len(lines)-1], "返回") {
+			t.Errorf("h=%d: 候选页提示行未贴底: %q", h, lines[len(lines)-1])
+		}
+	}
+}
+
+func TestCandidateEmptyFilterEnterDoesNothing(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(candidatesMsg{
+		target: m.items[0].Target,
+		apps:   []domain.App{{BundleID: "a.app", Name: "A"}},
+	})
+	m = u.(Model)
+	m.candQuery = "zzzz"
+	m.applyCandFilter()
+	if len(m.candView) != 0 {
+		t.Fatalf("precondition: candView=%d", len(m.candView))
+	}
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd != nil {
+		t.Error("过滤结果为空时 Enter 不应触发写入")
+	}
+}
+
+func TestCandidateFilteringTypingQ(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(candidatesMsg{
+		target: m.items[0].Target,
+		apps:   []domain.App{{BundleID: "q.app", Name: "Qux"}},
+	})
+	m = u.(Model)
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	m = u.(Model)
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	m = u.(Model)
+	if m.mode != modeCandidates || !m.candFiltering {
+		t.Error("过滤输入状态下按 q 应作为字符输入，不应退出")
+	}
+	if !strings.Contains(m.search.Value(), "q") {
+		t.Errorf("过滤输入框应包含 q, got %q", m.search.Value())
+	}
+}
+
+func TestCandidateFilteringSyncingEscStays(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(candidatesMsg{
+		target: m.items[0].Target,
+		apps:   []domain.App{{BundleID: "a.app", Name: "A"}},
+	})
+	m = u.(Model)
+	m.syncing = true
+	m.candFiltering = true
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = u.(Model)
+	if m.candFiltering {
+		t.Error("Esc 应退出过滤输入态")
+	}
+	if m.mode != modeCandidates {
+		t.Errorf("Esc 在过滤态只退出输入，不应离开候选页, mode=%v", m.mode)
 	}
 }

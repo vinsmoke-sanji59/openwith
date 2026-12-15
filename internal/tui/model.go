@@ -59,9 +59,12 @@ type Model struct {
 	query  string
 	search textinput.Model
 
-	candTarget domain.Target
-	candidates []domain.App
-	candCursor int
+	candTarget    domain.Target
+	candidates    []domain.App // 全部候选（已排序）
+	candView      []domain.App // 过滤后的可见候选
+	candCursor    int
+	candQuery     string
+	candFiltering bool
 
 	loading bool
 	syncing bool
@@ -242,12 +245,45 @@ func (m Model) expectedFor(b domain.Binding) (string, bool) {
 	return app, ok
 }
 
+// visibleRows 是列表区能放的行数：总高度减去固定开销（标题/空行/表头 + footer 4 行 + 搜索行）。
 func (m Model) visibleRows() int {
-	rows := m.height - 13
-	if rows < 3 {
-		rows = 3
+	overhead := 7
+	if m.hasSearchLine() {
+		overhead++
+	}
+	rows := m.height - overhead
+	if rows < 1 {
+		rows = 1
 	}
 	return rows
+}
+
+func (m Model) hasSearchLine() bool {
+	return m.mode == modeSearch || m.query != ""
+}
+
+// applyCandFilter 按 candQuery 过滤候选应用（匹配名称 / bundle id / 路径）。
+func (m *Model) applyCandFilter() {
+	q := strings.ToLower(strings.TrimSpace(m.candQuery))
+	if q == "" {
+		m.candView = m.candidates
+	} else {
+		out := make([]domain.App, 0, len(m.candidates))
+		for _, a := range m.candidates {
+			if strings.Contains(strings.ToLower(a.Name), q) ||
+				strings.Contains(strings.ToLower(a.BundleID), q) ||
+				strings.Contains(strings.ToLower(a.Path), q) {
+				out = append(out, a)
+			}
+		}
+		m.candView = out
+	}
+	if m.candCursor >= len(m.candView) {
+		m.candCursor = len(m.candView) - 1
+	}
+	if m.candCursor < 0 {
+		m.candCursor = 0
+	}
 }
 
 func (m *Model) ensureVisible() {

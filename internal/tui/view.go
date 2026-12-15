@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -50,22 +49,6 @@ func padRight(s string, w int) string {
 	return s + strings.Repeat(" ", gap)
 }
 
-// shortPath 只保留应用所在目录名（Applications / Utilities …），避免把表格撑爆。
-func shortPath(p string) string {
-	if p == "" {
-		return "-"
-	}
-	dir := filepath.Dir(p)
-	base := filepath.Base(dir)
-	if base == "" || base == "/" || base == "." {
-		if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(p, home) {
-			return "~" + strings.TrimPrefix(p, home)
-		}
-		return p
-	}
-	return base
-}
-
 // joinFields 按顺序拼接字段，超出 width 就停（不产生半截字段）。
 func joinFields(fields []string, width int) string {
 	sep := styleFaint.Render("  ·  ")
@@ -86,6 +69,19 @@ func joinFields(fields []string, width int) string {
 	return out
 }
 
+// shortPath 只保留应用所在目录名（Applications / Utilities …），避免把表格撑爆。
+func shortPath(p string) string {
+	if p == "" {
+		return "-"
+	}
+	dir := filepath.Dir(p)
+	base := filepath.Base(dir)
+	if base == "" || base == "/" || base == "." {
+		return p
+	}
+	return base
+}
+
 func displayApp(b domain.Binding) string {
 	if b.AppName != "" {
 		return b.AppName
@@ -94,6 +90,100 @@ func displayApp(b domain.Binding) string {
 		return b.BundleID
 	}
 	return "(无)"
+}
+
+func firstExt(b domain.Binding) string {
+	if len(b.Extensions) > 0 && b.Extensions[0] != "" {
+		return b.Extensions[0]
+	}
+	return ""
+}
+
+// renderHints 把提示渲染成「[键] 说明 · [键] 说明」，宽度不够时从倒数第二项开始删，
+// 保留第一项与最后一项。
+func renderHints(hints []hint, width int) string {
+	sep := styleFaint.Render("  ·  ")
+	parts := make([]string, 0, len(hints))
+	for _, h := range hints {
+		parts = append(parts, clip(styleKey.Render(h.key)+" "+styleKeyDesc.Render(h.desc), width))
+	}
+	for len(parts) > 2 && lipgloss.Width(strings.Join(parts, sep)) > width {
+		parts = append(parts[:len(parts)-2], parts[len(parts)-1])
+	}
+	return clip(strings.Join(parts, sep), width)
+}
+
+// twoCols 左对齐 + 右对齐，宽度不足时只返回左侧。
+func twoCols(left, right string, width int) string {
+	lw, rw := lipgloss.Width(left), lipgloss.Width(right)
+	if lw+rw+2 > width {
+		return clip(left, width)
+	}
+	return left + strings.Repeat(" ", width-lw-rw) + right
+}
+
+func (m Model) contentWidth() int {
+	w := m.width - 2
+	if w < 10 {
+		w = 10
+	}
+	return w
+}
+
+// finalize 把行数裁到终端高度，并逐行 clip 到终端宽度。
+// 各视图保证在 footer 之前补齐空行，所以底栏始终贴底。
+func (m Model) finalize(lines []string) string {
+	if m.height > 0 && len(lines) > m.height {
+		lines = lines[:m.height]
+	}
+	w := m.contentWidth()
+	for i := range lines {
+		lines[i] = clip(lines[i], w)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// helpLineCount 与 helpLines 的行数保持一致（不含样式渲染，供滚动用）。
+func helpLineCount() int {
+	n := 2 // 标题 + 空行
+	for _, sec := range helpSections {
+		n += 1 + len(sec.items) + 1 // 分组标题 + 条目 + 空行
+	}
+	return n
+}
+
+// helpVisible 返回帮助面板内容区能放下的行数（预留滚动行、分隔线、提示行 = 3 行）。
+func (m Model) helpVisible() int {
+	v := m.height - 3
+	if v < 1 {
+		v = 1
+	}
+	return v
+}
+
+func (m *Model) clampHelp() {
+	maxOffset := helpLineCount() - m.helpVisible()
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	if m.helpOffset > maxOffset {
+		m.helpOffset = maxOffset
+	}
+	if m.helpOffset < 0 {
+		m.helpOffset = 0
+	}
+}
+
+func helpLines() []string {
+	lines := []string{styleTitle.Render("OpenWith · 快捷键"), ""}
+	for _, sec := range helpSections {
+		lines = append(lines, styleHelpKey.Render(sec.title))
+		for _, it := range sec.items {
+			lines = append(lines, "   "+padRight(it[0], 12)+" "+styleKeyDesc.Render(it[1]))
+		}
+		lines = append(lines, "")
+	}
+	return lines
 }
 
 // candCols 是候选列表的列宽布局（窄终端自动丢掉 WHERE 列）。
@@ -136,88 +226,6 @@ func candLayout(width int) candCols {
 	return candCols{name: name, bid: bid, where: where}
 }
 
-func firstExt(b domain.Binding) string {
-	if len(b.Extensions) > 0 && b.Extensions[0] != "" {
-		return b.Extensions[0]
-	}
-	return ""
-}
-
-// renderHints 把提示渲染成「[键] 说明 · [键] 说明」，宽度不够时从尾部裁剪。
-func renderHints(hints []hint, width int) string {
-	sep := styleFaint.Render("  ·  ")
-	parts := make([]string, 0, len(hints))
-	for _, h := range hints {
-		parts = append(parts, clip(styleKey.Render(h.key)+" "+styleKeyDesc.Render(h.desc), width))
-	}
-	// 太窄时从倒数第二项开始删，保留第一项与最后一项（通常是「退出」）。
-	for len(parts) > 2 && lipgloss.Width(strings.Join(parts, sep)) > width {
-		parts = append(parts[:len(parts)-2], parts[len(parts)-1])
-	}
-	return clip(strings.Join(parts, sep), width)
-}
-
-// twoCols 左对齐 + 右对齐，宽度不足时只返回左侧。
-func twoCols(left, right string, width int) string {
-	lw, rw := lipgloss.Width(left), lipgloss.Width(right)
-	if lw+rw+2 > width {
-		return clip(left, width)
-	}
-	return left + strings.Repeat(" ", width-lw-rw) + right
-}
-
-func (m Model) contentWidth() int {
-	w := m.width - 2
-	if w < 10 {
-		w = 10
-	}
-	return w
-}
-
-// helpLineCount 与 helpLines 的行数保持一致（不含样式渲染，供滚动用）。
-func helpLineCount() int {
-	n := 2 // 标题 + 空行
-	for _, sec := range helpSections {
-		n += 1 + len(sec.items) + 1 // 分组标题 + 条目 + 空行
-	}
-	return n
-}
-
-// helpVisible 返回帮助面板一屏能放下的行数（预留滚动提示、分隔线、提示行）。
-func (m Model) helpVisible() int {
-	// 预留：滚动提示 + 分隔线 + 提示行（共 3 行）；极矮终端至少保留 1 行内容。
-	v := m.height - 3
-	if v < 1 {
-		v = 1
-	}
-	return v
-}
-
-func (m *Model) clampHelp() {
-	maxOffset := helpLineCount() - m.helpVisible()
-	if maxOffset < 0 {
-		maxOffset = 0
-	}
-	if m.helpOffset > maxOffset {
-		m.helpOffset = maxOffset
-	}
-	if m.helpOffset < 0 {
-		m.helpOffset = 0
-	}
-}
-
-func helpLines() []string {
-	lines := []string{styleTitle.Render("OpenWith · 快捷键"), ""}
-	for _, sec := range helpSections {
-		lines = append(lines, styleHelpKey.Render(sec.title))
-		for _, it := range sec.items {
-			lines = append(lines, "   "+padRight(it[0], 12)+" "+styleKeyDesc.Render(it[1]))
-		}
-		lines = append(lines, "")
-	}
-	return lines
-}
-
 func (m Model) View() string {
 	switch {
 	case m.showHelp:
@@ -229,30 +237,29 @@ func (m Model) View() string {
 }
 
 func (m Model) viewList() string {
-	var b strings.Builder
 	width := m.contentWidth()
+	lines := make([]string, 0, m.height)
 
-	// 标题行
 	title := styleTitle.Render("OpenWith")
 	if m.caps.EnumerateMode != "" {
 		title += "  " + styleDim.Render(string(m.caps.EnumerateMode))
 	}
-	right := styleDim.Render("/ 搜索   ? 帮助")
-	b.WriteString(twoCols(title, right, width) + "\n\n")
+	lines = append(lines, twoCols(title, styleDim.Render("/ 搜索   ? 帮助"), width))
+	lines = append(lines, "")
 
-	// 搜索输入（占一行，避免与标题挤在一起）
 	if m.mode == modeSearch {
-		b.WriteString(clip("搜索  "+m.search.View(), width) + "\n")
+		lines = append(lines, clip("搜索  "+m.search.View(), width))
 	} else if m.query != "" {
-		b.WriteString(clip(styleDim.Render("过滤  "+m.query+"   (/ 修改，Esc 清空)"), width) + "\n")
+		lines = append(lines, clip(styleDim.Render("过滤  "+m.query+"   (/ 修改，Esc 清空)"), width))
 	}
 
-	// 列表
-	rows := m.visibleRows()
-	end := m.offset + rows
-	if end > len(m.items) {
-		end = len(m.items)
+	// footer = 分隔线 + 详情 + 状态 + 提示
+	const footer = 4
+	avail := m.height - len(lines) - 1 - footer
+	if avail < 1 {
+		avail = 1
 	}
+
 	extW, appW := 12, width-16
 	if width < 34 {
 		extW, appW = 8, width-12
@@ -260,31 +267,48 @@ func (m Model) viewList() string {
 	if appW < 8 {
 		appW = 8
 	}
-	b.WriteString(clip(styleFaint.Render("  "+padRight("EXT", extW)+" "+padRight("APP", appW)), width) + "\n")
-	for i := m.offset; i < end; i++ {
-		bb := m.items[i]
-		ext := "-"
-		if e := firstExt(bb); e != "" {
-			ext = "." + e
-		}
-		prefix := "  "
-		if i == m.cursor {
-			prefix = "▶ "
-		}
-		line := prefix + padRight(ext, extW) + " " + padRight(displayApp(bb), appW)
-		if i == m.cursor {
-			b.WriteString(styleSelected.Render(clip(line, width)) + "\n")
-		} else {
-			b.WriteString(clip(line, width) + "\n")
-		}
-	}
+	lines = append(lines, clip(styleFaint.Render("  "+padRight("EXT", extW)+" "+padRight("APP", appW)), width))
+
+	shown := 0
 	if len(m.items) == 0 {
-		b.WriteString(clip(styleDim.Render("  (没有匹配项 — 按 / 换个关键词，或 Esc 清空)"), width) + "\n")
+		lines = append(lines, clip(styleDim.Render("  (没有匹配项 — 按 / 换个关键词，或 Esc 清空)"), width))
+		shown = 1
+	} else {
+		start := m.offset
+		if start >= len(m.items) {
+			start = 0
+		}
+		end := start + avail
+		if end > len(m.items) {
+			end = len(m.items)
+		}
+		for i := start; i < end; i++ {
+			bb := m.items[i]
+			ext := "-"
+			if e := firstExt(bb); e != "" {
+				ext = "." + e
+			}
+			prefix := "  "
+			if i == m.cursor {
+				prefix = "▶ "
+			}
+			line := prefix + padRight(ext, extW) + " " + padRight(displayApp(bb), appW)
+			if i == m.cursor {
+				lines = append(lines, styleSelected.Render(clip(line, width)))
+			} else {
+				lines = append(lines, clip(line, width))
+			}
+			shown++
+		}
+	}
+	// 列表不足一屏时补空行，让 footer 贴底
+	for shown < avail {
+		lines = append(lines, "")
+		shown++
 	}
 
-	b.WriteString(styleFaint.Render(strings.Repeat("─", width)) + "\n")
+	lines = append(lines, styleFaint.Render(strings.Repeat("─", width)))
 
-	// 详情行
 	if bb, ok := m.current(); ok {
 		exts := strings.Join(bb.Extensions, ", ")
 		if exts == "" {
@@ -297,7 +321,6 @@ func (m Model) viewList() string {
 				expect += "（一致）"
 			}
 		}
-		// 按「重要 → 次要」顺序拼字段，放不下的直接不显示（避免在中间被截断成半个词）。
 		fields := []string{
 			"详情",
 			orDash("." + firstExt(bb)),
@@ -307,12 +330,11 @@ func (m Model) viewList() string {
 			"扩展名 " + exts,
 			"来源 " + orDash(bb.Source),
 		}
-		b.WriteString(joinFields(fields, width) + "\n")
+		lines = append(lines, joinFields(fields, width))
 	} else {
-		b.WriteString(styleDim.Render("详情  -") + "\n")
+		lines = append(lines, styleDim.Render("详情  -"))
 	}
 
-	// 状态行：左=最近操作结果，右=计数
 	left := m.status
 	if left == "" {
 		left = "就绪"
@@ -330,98 +352,121 @@ func (m Model) viewList() string {
 	if m.caps.WriteSupported {
 		writeStr = "写入可用"
 	}
-	stat := fmt.Sprintf("共 %d · 显示 %d · %s · %d/%d",
-		len(m.all), len(m.items), writeStr, min(m.cursor+1, len(m.items)), len(m.items))
-	b.WriteString(twoCols(left, styleDim.Render(stat), width) + "\n")
+	pos := m.cursor + 1
+	if pos > len(m.items) {
+		pos = len(m.items)
+	}
+	stat := fmt.Sprintf("共 %d · 显示 %d · %s · %d/%d", len(m.all), len(m.items), writeStr, pos, len(m.items))
+	lines = append(lines, twoCols(left, styleDim.Render(stat), width))
 
-	// 提示行
-	b.WriteString(renderHints(listHints, width))
-	return b.String()
+	lines = append(lines, renderHints(listHints, width))
+	return m.finalize(lines)
 }
 
 func (m Model) viewCandidates() string {
-	var b strings.Builder
 	width := m.contentWidth()
+	lines := make([]string, 0, m.height)
 	cur, _ := m.current()
 
-	b.WriteString(clip(styleTitle.Render("选择应用")+"  "+m.candTarget.String(), width) + "\n")
-	b.WriteString(clip(styleDim.Render("当前: "+orDash(cur.BundleID)), width) + "\n\n")
+	lines = append(lines, clip(styleTitle.Render("选择应用")+"  "+m.candTarget.String(), width))
+	lines = append(lines, clip(styleDim.Render("当前: "+orDash(cur.BundleID)), width))
+	lines = append(lines, "")
 
-	rows := m.height - 12
-	if rows < 3 {
-		rows = 3
+	if m.candFiltering {
+		lines = append(lines, clip("搜索  "+m.search.View(), width))
+	} else if m.candQuery != "" {
+		lines = append(lines, clip(styleDim.Render("过滤  "+m.candQuery+"   (/ 修改；Esc 返回列表)"), width))
 	}
-	start := 0
-	if m.candCursor >= rows {
-		start = m.candCursor - rows + 1
+
+	// footer = 空行 + 提示/状态
+	const footer = 2
+	avail := m.height - len(lines) - 1 - footer
+	if avail < 1 {
+		avail = 1
 	}
-	end := start + rows
-	if end > len(m.candidates) {
-		end = len(m.candidates)
-	}
+
 	c := candLayout(width)
 	hdr := "    " + padRight("NAME", c.name) + " " + padRight("BUNDLE ID", c.bid)
 	if c.where > 0 {
 		hdr += " " + padRight("WHERE", c.where)
 	}
-	b.WriteString(styleFaint.Render(clip(hdr, width)) + "\n")
-	for i := start; i < end; i++ {
-		a := m.candidates[i]
-		mark := "  "
-		if i == m.candCursor {
-			mark = "▶ "
-		}
-		curMark := " "
-		if cur.BundleID == a.BundleID {
-			curMark = "*"
-		}
-		line := mark + curMark + " " + padRight(orDash(a.Name), c.name) + " " + padRight(a.BundleID, c.bid)
-		if c.where > 0 {
-			line += " " + padRight(styleDim.Render(shortPath(a.Path)), c.where)
-		}
-		if i == m.candCursor {
-			b.WriteString(styleSelected.Render(clip(line, width)) + "\n")
-		} else {
-			b.WriteString(clip(line, width) + "\n")
-		}
-	}
-	b.WriteString("\n")
-	if m.syncing {
-		b.WriteString(m.spin.View() + " " + m.status + "\n")
+	lines = append(lines, clip(styleFaint.Render(hdr), width))
+
+	shown := 0
+	if len(m.candView) == 0 {
+		lines = append(lines, clip(styleDim.Render("  (没有匹配的应用 — Esc 清空搜索)"), width))
+		shown = 1
 	} else {
-		b.WriteString(renderHints(candidateHints, width))
+		start := 0
+		if m.candCursor >= avail {
+			start = m.candCursor - avail + 1
+		}
+		end := start + avail
+		if end > len(m.candView) {
+			end = len(m.candView)
+		}
+		for i := start; i < end; i++ {
+			a := m.candView[i]
+			mark := "  "
+			if i == m.candCursor {
+				mark = "▶ "
+			}
+			curMark := " "
+			if cur.BundleID == a.BundleID {
+				curMark = "*"
+			}
+			line := mark + curMark + " " + padRight(orDash(a.Name), c.name) + " " + padRight(a.BundleID, c.bid)
+			if c.where > 0 {
+				line += " " + padRight(styleDim.Render(shortPath(a.Path)), c.where)
+			}
+			if i == m.candCursor {
+				lines = append(lines, styleSelected.Render(clip(line, width)))
+			} else {
+				lines = append(lines, clip(line, width))
+			}
+			shown++
+		}
 	}
-	return b.String()
+	for shown < avail {
+		lines = append(lines, "")
+		shown++
+	}
+
+	lines = append(lines, "")
+	if m.syncing {
+		lines = append(lines, clip(m.spin.View()+" "+m.status, width))
+	} else {
+		lines = append(lines, renderHints(candidateHints, width))
+	}
+	return m.finalize(lines)
 }
 
 func (m Model) viewHelp() string {
 	width := m.contentWidth()
-	lines := helpLines()
+	all := helpLines()
 	visible := m.helpVisible()
+	if visible > len(all) {
+		visible = len(all)
+	}
 	start := m.helpOffset
-	if start > len(lines)-visible {
-		start = len(lines) - visible
+	if start > len(all)-visible {
+		start = len(all) - visible
 	}
 	if start < 0 {
 		start = 0
 	}
-	end := start + visible
-	if end > len(lines) {
-		end = len(lines)
+	lines := make([]string, 0, m.height)
+	lines = append(lines, all[start:start+visible]...)
+	// 内容区固定到 helpVisible 行，滚动条/底栏贴底
+	for len(lines) < m.helpVisible() {
+		lines = append(lines, "")
 	}
-
-	var b strings.Builder
-	// 极矮终端（<=4 行）只输出提示行，避免总行数超过终端高度。
-	if m.height <= 4 {
-		return clip(renderHints(helpHints, width), width)
+	if len(all) > visible {
+		lines = append(lines, clip(styleFaint.Render(fmt.Sprintf("  %d/%d  ↑↓ 滚动", start+visible, len(all))), width))
+	} else {
+		lines = append(lines, "")
 	}
-	for _, l := range lines[start:end] {
-		b.WriteString(clip(l, width) + "\n")
-	}
-	if len(lines) > visible {
-		b.WriteString(clip(styleFaint.Render(fmt.Sprintf("  %d/%d  ↑↓ 滚动", end, len(lines))), width) + "\n")
-	}
-	b.WriteString(styleFaint.Render(strings.Repeat("─", width)) + "\n")
-	b.WriteString(renderHints(helpHints, width))
-	return b.String()
+	lines = append(lines, styleFaint.Render(strings.Repeat("─", width)))
+	lines = append(lines, renderHints(helpHints, width))
+	return m.finalize(lines)
 }
