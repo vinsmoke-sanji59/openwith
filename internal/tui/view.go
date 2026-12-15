@@ -23,6 +23,9 @@ var (
 	styleKey      = lipgloss.NewStyle().Foreground(lipgloss.Color("231")).Background(lipgloss.Color("238")).Padding(0, 1)
 	styleKeyDesc  = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 	styleHelpKey  = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
+	styleColHdr   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("255"))
+	styleColSep   = lipgloss.NewStyle().Foreground(lipgloss.Color("238"))
+	styleExt      = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
 )
 
 func orDash(s string) string {
@@ -54,7 +57,7 @@ func padRight(s string, w int) string {
 
 // joinFields 按顺序拼接字段，超出 width 就停（不产生半截字段）。
 func joinFields(fields []string, width int) string {
-	sep := styleFaint.Render("  ·  ")
+	sep := "   "
 	out := ""
 	for i, f := range fields {
 		cand := f
@@ -102,10 +105,10 @@ func firstExt(b domain.Binding) string {
 	return ""
 }
 
-// renderHints 把提示渲染成「[键] 说明 · [键] 说明」，宽度不够时从倒数第二项开始删，
+// renderHints 把提示渲染成「[键] 说明   [键] 说明」，宽度不够时从倒数第二项开始删，
 // 保留第一项与最后一项。
 func renderHints(hints []hint, width int) string {
-	sep := styleFaint.Render("  ·  ")
+	sep := "   "
 	parts := make([]string, 0, len(hints))
 	for _, h := range hints {
 		parts = append(parts, clip(styleKey.Render(h.key)+" "+styleKeyDesc.Render(h.desc), width))
@@ -129,7 +132,7 @@ func twoCols(left, right string, width int) string {
 func headerBar(width int, left, right string) string {
 	l := styleHdrTitle.Render(" OpenWith")
 	if left != "" {
-		l += styleHdrText.Render("  ·  " + left)
+		l += styleHdrText.Render("   " + left)
 	}
 	if right == "" {
 		return clip(l, width)
@@ -265,13 +268,6 @@ func (m Model) viewList() string {
 		lines = append(lines, clip(styleDim.Render("过滤  "+m.query+"   (/ 修改，Esc 清空)"), width))
 	}
 
-	// footer = 分隔线 + 详情 + 状态 + 提示
-	const footer = 4
-	avail := m.height - len(lines) - 1 - footer
-	if avail < 1 {
-		avail = 1
-	}
-
 	extW, appW := 12, width-16
 	if width < 34 {
 		extW, appW = 8, width-12
@@ -279,7 +275,16 @@ func (m Model) viewList() string {
 	if appW < 8 {
 		appW = 8
 	}
-	lines = append(lines, clip(styleFaint.Render("  "+padRight("EXT", extW)+" "+padRight("APP", appW)), width))
+	// 列头：亮色加粗 + 下面一条细线，和内容行区分开
+	lines = append(lines, clip(styleColHdr.Render("  "+padRight("EXT", extW)+" "+padRight("APP", appW)), width))
+	lines = append(lines, clip(styleColSep.Render("  "+strings.Repeat("─", extW)+" "+strings.Repeat("─", appW)), width))
+
+	// footer = 分隔线 + 详情 + 状态 + 提示
+	const footer = 4
+	avail := m.height - len(lines) - footer
+	if avail < 1 {
+		avail = 1
+	}
 
 	shown := 0
 	if len(m.items) == 0 {
@@ -300,14 +305,11 @@ func (m Model) viewList() string {
 			if e := firstExt(bb); e != "" {
 				ext = "." + e
 			}
-			prefix := "  "
 			if i == m.cursor {
-				prefix = "▶ "
-			}
-			line := prefix + padRight(ext, extW) + " " + padRight(displayApp(bb), appW)
-			if i == m.cursor {
-				lines = append(lines, styleSelected.Render(clip(line, width)))
+				plain := "▶ " + padRight(ext, extW) + " " + padRight(displayApp(bb), appW)
+				lines = append(lines, styleSelected.Render(clip(plain, width)))
 			} else {
+				line := "  " + padRight(styleExt.Render(ext), extW) + " " + padRight(displayApp(bb), appW)
 				lines = append(lines, clip(line, width))
 			}
 			shown++
@@ -368,7 +370,7 @@ func (m Model) viewList() string {
 	if pos > len(m.items) {
 		pos = len(m.items)
 	}
-	stat := fmt.Sprintf("共 %d · 显示 %d · %s · %d/%d", len(m.all), len(m.items), writeStr, pos, len(m.items))
+	stat := fmt.Sprintf("共 %d   显示 %d   %s   %d/%d", len(m.all), len(m.items), writeStr, pos, len(m.items))
 	lines = append(lines, twoCols(left, styleDim.Render(stat), width))
 
 	lines = append(lines, renderHints(listHints, width))
@@ -381,7 +383,7 @@ func (m Model) viewCandidates() string {
 	cur, _ := m.current()
 
 	lines = append(lines, clip(headerBar(width, "选择应用", ""), width))
-	lines = append(lines, clip(styleDim.Render("目标: "+m.candTarget.String()+"   ·   当前: "+orDash(cur.BundleID)), width))
+	lines = append(lines, clip(styleDim.Render("目标 "+m.candTarget.String()+"   当前 "+orDash(cur.BundleID)), width))
 	lines = append(lines, "")
 
 	if m.candFiltering {
@@ -392,17 +394,20 @@ func (m Model) viewCandidates() string {
 
 	// footer = 空行 + 提示/状态
 	const footer = 2
-	avail := m.height - len(lines) - 1 - footer
+	avail := m.height - len(lines) - 2 - footer
 	if avail < 1 {
 		avail = 1
 	}
 
 	c := candLayout(width)
 	hdr := "    " + padRight("NAME", c.name) + " " + padRight("BUNDLE ID", c.bid)
+	sepLine := "    " + strings.Repeat("─", c.name) + " " + strings.Repeat("─", c.bid)
 	if c.where > 0 {
 		hdr += " " + padRight("WHERE", c.where)
+		sepLine += " " + strings.Repeat("─", c.where)
 	}
-	lines = append(lines, clip(styleFaint.Render(hdr), width))
+	lines = append(lines, clip(styleColHdr.Render(hdr), width))
+	lines = append(lines, clip(styleColSep.Render(sepLine), width))
 
 	shown := 0
 	if len(m.candView) == 0 {

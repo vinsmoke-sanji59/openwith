@@ -947,3 +947,54 @@ func TestHelpFooterAtBottomAndHeight(t *testing.T) {
 		}
 	}
 }
+
+func TestNoMiddleDotAndColHeader(t *testing.T) {
+	m := load(newTestModel())
+	m.width, m.height = 120, 24
+	v := m.View()
+	if strings.Contains(v, "·") {
+		t.Errorf("列表页仍有中点分隔符:\n%s", v)
+	}
+	lines := strings.Split(v, "\n")
+	found := false
+	for i, l := range lines {
+		if strings.Contains(l, "EXT") && strings.Contains(l, "APP") && i+1 < len(lines) && strings.Contains(lines[i+1], "──") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("列头下缺少分隔线:\n%s", v)
+	}
+	u, _ := m.Update(candidatesMsg{target: m.items[0].Target, apps: []domain.App{{BundleID: "a.b", Name: "App", Path: "/Applications/App.app"}}})
+	mm := u.(Model)
+	if strings.Contains(mm.View(), "·") {
+		t.Errorf("候选页仍有中点分隔符:\n%s", mm.View())
+	}
+	// 候选页列头下也应有分隔线
+	cv := mm.View()
+	cLines := strings.Split(cv, "\n")
+	cFound := false
+	for i, l := range cLines {
+		if strings.Contains(l, "NAME") && strings.Contains(l, "BUNDLE ID") && i+1 < len(cLines) && strings.Contains(cLines[i+1], "──") {
+			cFound = true
+		}
+	}
+	if !cFound {
+		t.Errorf("候选页列头下缺少分隔线:\n%s", cv)
+	}
+	mm.showHelp = true
+	if strings.Contains(mm.View(), "·") {
+		t.Errorf("帮助页仍有中点分隔符:\n%s", mm.View())
+	}
+
+	// 20 行终端下列表仍恰好占满高度且底栏贴底
+	m20 := load(newTestModel())
+	m20.width, m20.height = 80, 20
+	l20 := strings.Split(m20.View(), "\n")
+	if len(l20) != 20 {
+		t.Errorf("20 行终端: 行数 %d != 20", len(l20))
+	}
+	if !strings.Contains(l20[19], "退出") {
+		t.Errorf("20 行终端: 底栏未贴底 %q", l20[19])
+	}
+}
