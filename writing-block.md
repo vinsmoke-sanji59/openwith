@@ -87,7 +87,7 @@
 
 | 模块 | 技术 | 说明 |
 |---|---|---|
-| 核心逻辑 / CLI / TUI | Go 1.22+ | 分层可测、单文件分发、Bubble Tea 生态 |
+| 核心逻辑 / CLI / TUI | Go 1.26+ | 分层可测、单文件分发、Bubble Tea 生态 |
 | TUI | Bubble Tea + Bubbles + Lip Gloss | 仅用于浏览与单条交互 |
 | CLI 框架 | Cobra | 子命令 + 退出码 |
 | 配置 | YAML（`go.yaml.in/yaml/v3`） | 读写同构，`export` 出的文件即 `apply` 的输入 |
@@ -409,9 +409,10 @@ openwith restore <backup.json> [--yes]
 ### 11.1 主界面
 
 - 搜索框（匹配扩展名 / UTI / app 名）。
-- 列表：扩展名（主键）、当前 app、候选数、状态（`Synced`/`Pending`/`Stale`/`None`）。
-- 详情面板：UTI、全部扩展名、候选 app 列表、配置期望值。
-- 状态栏：`doctor` 摘要（写入是否可用、枚举模式）。
+- 列表：扩展名（主键）、当前 app、来源（`user`/`none`）。
+- 详情行：UTI、全部扩展名、来源、配置期望值（一致时标注）。
+- 状态栏：最近一次操作结果 + `doctor` 摘要（写入是否可用、枚举模式、总数/过滤后数量）。
+- 候选数不预先枚举：按 `Enter` 时才查询并展示（避免 803 次候选查询）。
 
 ### 11.2 快捷键
 
@@ -419,16 +420,21 @@ openwith restore <backup.json> [--yes]
 |---|---|
 | `↑`/`↓` | 移动 |
 | `/` | 搜索 |
-| `Enter` | 详情 / 选定候选 app |
+| `Enter` | 打开候选应用列表（确认后写入） |
 | `d` | 查看配置差异（只读） |
 | `a` | 应用当前项的配置差异（**会弹系统确认框**） |
 | `r` | 重新查询 |
-| `y`/`n` | 确认/取消写入请求（helper 弹框期间的 TUI 状态） |
 | `q` | 退出 |
 
 ### 11.3 状态
 
-`Synced` / `Pending` / `Applying` / `AwaitingConsent` / `Denied` / `Failed` / `Unverified` / `ConfigError` / `Unsupported`。
+状态分三处呈现（与实现一致）：
+
+- **提示行**：最近一次操作结果 —— 已加载 N 条 / ✅ 已生效并验证 / ⚠️ 已提交但未能确认 / ✋ 被拒绝 / ⏱ 结果未确认 / ❌ 失败 / 已跳过。
+- **详情行**：扩展名、UTI、来源、配置期望值（一致时标注）。
+- **状态栏**：总数、过滤后数量、写入可用性、选中位置。
+
+`AwaitingConsent` 由系统弹窗承载，不在 TUI 内建模；`Synced/Pending` 这类批量同步状态属于后续目标（当前以「提示行 + `d` 期望对比」表达）。
 
 后台任务只通过 Bubble Tea 消息更新模型；TUI 活跃时 `slog` 只写文件。
 
@@ -534,11 +540,11 @@ helper.app、`set`、`apply --dry-run/--yes`、Outcome 全状态、读回验证�
 
 YAML 规范、`diff`、`validate`、`backup`/`restore`（快照版本校验、`--dry-run`、`--only`）。
 
-### Phase 4：TUI（4～5 天）
+### Phase 4：TUI（已完成，见 §11）
 
 列表/搜索/详情/候选/写入状态机/`AwaitingConsent`。
 
-### Phase 5：发布（2 天）
+### Phase 5：发布（待做）
 
 `go:embed` helper、签名与公证说明、`brew` tap 或安装脚本、README（**必须用大字写明「每条修改需要点击一次系统确认框」**）。
 

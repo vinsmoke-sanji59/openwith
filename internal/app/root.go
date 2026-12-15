@@ -11,6 +11,8 @@ import (
 
 	"github.com/guanzilan/openwith/internal/config"
 	"github.com/guanzilan/openwith/internal/platform"
+	"github.com/guanzilan/openwith/internal/tui"
+	"golang.org/x/term"
 )
 
 // 退出码（见 SPEC §10）。
@@ -84,6 +86,11 @@ func Execute() int {
 	return ExitUsage
 }
 
+// isTerminal 判断 stdin/stdout 都是真终端（/dev/null 也是字符设备，不能用 ModeCharDevice）。
+func isTerminal(stdin, stdout *os.File) bool {
+	return term.IsTerminal(int(stdin.Fd())) && term.IsTerminal(int(stdout.Fd()))
+}
+
 func newRootCmd() *cobra.Command {
 	g := &globals{}
 	root := &cobra.Command{
@@ -93,7 +100,10 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
+			if !isTerminal(os.Stdin, os.Stdout) {
+				return cmd.Help()
+			}
+			return tui.Run(cmd.Context(), g.manager(), g.configFile())
 		},
 	}
 	root.PersistentFlags().StringVarP(&g.configPath, "config", "c", "", "配置文件路径（默认自动查找）")

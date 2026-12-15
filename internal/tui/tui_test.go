@@ -1,0 +1,355 @@
+package tui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/guanzilan/openwith/internal/domain"
+	"github.com/guanzilan/openwith/internal/platform"
+)
+
+func testBindings() []domain.Binding {
+	return []domain.Binding{
+		{
+			Target:     domain.Target{Kind: domain.KindUTI, Value: "public.plain-text"},
+			Kind:       "uti",
+			Value:      "public.plain-text",
+			UTI:        "public.plain-text",
+			Extensions: []string{"txt"},
+			BundleID:   "com.apple.TextEdit",
+			AppName:    "TextEdit",
+			Source:     "user",
+		},
+		{
+			Target:     domain.Target{Kind: domain.KindUTI, Value: "net.daringfireball.markdown"},
+			Kind:       "uti",
+			Value:      "net.daringfireball.markdown",
+			UTI:        "net.daringfireball.markdown",
+			Extensions: []string{"md"},
+			BundleID:   "com.microsoft.VSCode",
+			AppName:    "Code",
+			Source:     "user",
+		},
+	}
+}
+
+func newTestModel() Model {
+	m := NewModel(platform.NewFakeManager(), "")
+	m.width, m.height = 120, 40
+	return m
+}
+
+func load(m Model) Model {
+	u, _ := m.Update(loadedMsg{items: testBindings()})
+	return u.(Model)
+}
+
+func TestLoadedSortsByExtension(t *testing.T) {
+	m := load(newTestModel())
+	if len(m.items) != 2 {
+		t.Fatalf("items = %d, want 2", len(m.items))
+	}
+	if m.items[0].Extensions[0] != "md" || m.items[1].Extensions[0] != "txt" {
+		t.Fatalf("排序应按扩展名: %s, %s", m.items[0].Extensions[0], m.items[1].Extensions[0])
+	}
+	v := m.View()
+	if !strings.Contains(v, "OpenWith") || !strings.Contains(v, ".md") || !strings.Contains(v, ".txt") {
+		t.Errorf("View 缺少关键内容:\n%s", v)
+	}
+}
+
+func TestSearchFilter(t *testing.T) {
+	m := load(newTestModel())
+
+	u, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	m = u.(Model)
+	if m.mode != modeSearch {
+		t.Fatal("按 / 应进入搜索模式")
+	}
+
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
+	m = u.(Model)
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = u.(Model)
+	if len(m.items) != 1 || m.items[0].UTI != "net.daringfireball.markdown" {
+		t.Fatalf("搜索 vscode 应只剩 .md，got %d", len(m.items))
+	}
+
+	// Esc 清空搜索
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = u.(Model)
+	if m.mode != modeList || len(m.items) != 2 || m.query != "" {
+		t.Fatalf("Esc 应回到列表并清空查询, mode=%v items=%d q=%q", m.mode, len(m.items), m.query)
+	}
+}
+
+func TestCursorMoves(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m = u.(Model)
+	if m.cursor != 1 {
+		t.Fatalf("down 后 cursor=%d, want 1", m.cursor)
+	}
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	m = u.(Model)
+	if m.cursor != 0 {
+		t.Fatalf("up 后 cursor=%d, want 0", m.cursor)
+	}
+}
+
+func TestCandidatesModeAndSetDone(t *testing.T) {
+	m := load(newTestModel())
+	// 直接注入候选结果（模拟 Enter 后的异步返回）
+	u, _ := m.Update(candidatesMsg{
+		target: m.items[0].Target,
+		apps:   []domain.App{{BundleID: "com.microsoft.VSCode", Name: "Code"}, {BundleID: "com.apple.TextEdit", Name: "TextEdit"}},
+	})
+	m = u.(Model)
+	if m.mode != modeCandidates || m.candCursor != 0 {
+		t.Fatalf("应进入候选模式, mode=%v cursor=%d", m.mode, m.candCursor)
+	}
+	if v := m.View(); !strings.Contains(v, "选择应用") || !strings.Contains(v, "com.microsoft.VSCode") {
+		t.Errorf("候选 View 缺内容:\n%s", v)
+	}
+
+	// 写入成功
+	u, _ = m.Update(setDoneMsg{
+		target: m.candTarget,
+		app:    domain.App{BundleID: "com.microsoft.VSCode"},
+		res:    domain.Result{Outcome: domain.OutcomeAppliedVerified},
+	})
+	m = u.(Model)
+	if m.mode != modeList {
+		t.Fatalf("写入后应回到列表, got mode=%v", m.mode)
+	}
+	if !strings.Contains(m.status, "已完成") && !strings.Contains(m.status, "已生效") {
+		t.Errorf("状态应显示成功: %q", m.status)
+	}
+}
+
+func TestOutcomeMessages(t *testing.T) {
+	cases := []struct {
+		outcome domain.Outcome
+		want    string
+		errSty  bool
+	}{
+		{domain.OutcomeDenied, "被拒绝", true},
+		{domain.OutcomeTimeout, "未确认", true},
+		{domain.OutcomeFailed, "失败", true},
+		{domain.OutcomeAppliedUnverified, "未能确认", true},
+		{domain.OutcomeSkipped, "已跳过", false},
+	}
+	for _, c := range cases {
+		m := load(newTestModel())
+		u, _ := m.Update(setDoneMsg{
+			target: m.items[0].Target,
+			app:    domain.App{BundleID: "x"},
+			res:    domain.Result{Outcome: c.outcome},
+		})
+		m = u.(Model)
+		if !strings.Contains(m.status, c.want) {
+			t.Errorf("outcome %s 文案=%q, 期望包含 %q", c.outcome, m.status, c.want)
+		}
+		if m.statusErr != c.errSty {
+			t.Errorf("outcome %s statusErr=%v, want %v", c.outcome, m.statusErr, c.errSty)
+		}
+	}
+}
+
+func TestWriteOutcomeSurvivesReload(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(setDoneMsg{
+		target: m.items[0].Target,
+		app:    domain.App{BundleID: "x"},
+		res:    domain.Result{Outcome: domain.OutcomeDenied},
+	})
+	m = u.(Model)
+	if !strings.Contains(m.status, "被拒绝") {
+		t.Fatalf("status = %q", m.status)
+	}
+	// 写入后紧跟的 reload 不能覆盖结果
+	u, _ = m.Update(loadedMsg{items: testBindings()})
+	m = u.(Model)
+	if !strings.Contains(m.status, "被拒绝") {
+		t.Errorf("reload 覆盖了写入结果: %q", m.status)
+	}
+	if !m.statusErr {
+		t.Error("statusErr 应保留")
+	}
+	// 下一次 reload 恢复正常状态
+	u, _ = m.Update(loadedMsg{items: testBindings()})
+	m = u.(Model)
+	if !strings.Contains(m.status, "已加载") {
+		t.Errorf("第二次刷新应恢复正常状态: %q", m.status)
+	}
+}
+
+func TestSyncingBlocksKeys(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(candidatesMsg{
+		target: m.items[0].Target,
+		apps:   []domain.App{{BundleID: "com.microsoft.VSCode"}},
+	})
+	m = u.(Model)
+	u, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = u.(Model)
+	if !m.syncing {
+		t.Fatal("enter 应进入 syncing")
+	}
+	if cmd == nil {
+		t.Error("写入必须通过 tea.Cmd 异步执行")
+	}
+	// syncing 期间候选模式 esc 不离开
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = u.(Model)
+	if m.mode != modeCandidates {
+		t.Error("syncing 时不应离开候选模式")
+	}
+	// 列表模式：Enter / q 被拦截
+	m.mode = modeList
+	u, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = u.(Model)
+	if cmd != nil {
+		t.Error("syncing 时 Enter 不应发起候选查询")
+	}
+	u, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	m = u.(Model)
+	if cmd != nil {
+		t.Error("syncing 时 q 不应退出")
+	}
+}
+
+func TestEmptyListAndResize(t *testing.T) {
+	m := newTestModel()
+	u, _ := m.Update(loadedMsg{items: nil})
+	m = u.(Model)
+	if len(m.items) != 0 || len(m.all) != 0 {
+		t.Fatalf("items=%d all=%d", len(m.items), len(m.all))
+	}
+	for _, k := range []tea.KeyMsg{
+		{Type: tea.KeyDown}, {Type: tea.KeyUp}, {Type: tea.KeyPgDown},
+		{Type: tea.KeyPgUp}, {Type: tea.KeyEnter},
+		{Type: tea.KeyRunes, Runes: []rune{'d'}},
+		{Type: tea.KeyRunes, Runes: []rune{'a'}},
+	} {
+		u, _ = m.Update(k)
+		m = u.(Model)
+	}
+	u, _ = m.Update(tea.WindowSizeMsg{Width: 10, Height: 4})
+	m = u.(Model)
+	if m.visibleRows() < 3 {
+		t.Errorf("visibleRows = %d, want >= 3", m.visibleRows())
+	}
+	if v := m.View(); !strings.Contains(v, "没有匹配项") {
+		t.Errorf("空列表 View 缺提示: %q", v)
+	}
+}
+
+func TestPgDownClampsAtEnd(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	m = u.(Model)
+	if m.cursor != len(m.items)-1 {
+		t.Errorf("pgdown cursor=%d, want %d", m.cursor, len(m.items)-1)
+	}
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+	m = u.(Model)
+	if m.cursor != 0 {
+		t.Errorf("pgup cursor=%d, want 0", m.cursor)
+	}
+}
+
+func TestDiffUsesPreloadedExpectationNoIO(t *testing.T) {
+	m := load(newTestModel())
+	m.expect = map[string]string{"net.daringfireball.markdown": "com.microsoft.VSCode"}
+	// 第一项是 .md
+	u, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = u.(Model)
+	if cmd != nil {
+		t.Error("d 不应返回异步命令（不得在主循环做 IO）")
+	}
+	if !strings.Contains(m.status, "与配置一致") {
+		t.Errorf("status = %q", m.status)
+	}
+}
+
+func TestEnterReturnsAsyncCmd(t *testing.T) {
+	m := load(newTestModel())
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("enter 应返回 tea.Cmd")
+	}
+	if _, ok := cmd().(candidatesMsg); !ok {
+		t.Fatalf("期望 candidatesMsg，got %T", cmd())
+	}
+}
+
+func TestInitReturnsCmd(t *testing.T) {
+	m := newTestModel()
+	if cmd := m.Init(); cmd == nil {
+		t.Fatal("Init 应返回加载命令")
+	}
+}
+
+func TestExpectationsLoadedAsync(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(loadedMsg{
+		items:  testBindings(),
+		expect: map[string]string{"public.plain-text": "com.microsoft.VSCode"},
+	})
+	m = u.(Model)
+	if app, ok := m.expectedFor(m.items[1]); !ok || app != "com.microsoft.VSCode" {
+		t.Errorf("expectation not applied: %q %v", app, ok)
+	}
+}
+
+func TestLoadExpectations(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	body := `version: 2
+handlers:
+  - {type: uti, value: public.plain-text, app: com.microsoft.VSCode}
+  - {type: extension, value: md, app: com.apple.dt.Xcode}
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exp := loadExpectations(path)
+	if exp["public.plain-text"] != "com.microsoft.VSCode" {
+		t.Errorf("UTI 分支未生效: %v", exp)
+	}
+	// extension 分支需要 macOS UTI 解析；解析不到就跳过该断言（非 macOS 环境）
+	if uti, err := platform.UTIForExtension("md"); err == nil && uti != "" {
+		if exp[uti] != "com.apple.dt.Xcode" {
+			t.Errorf("extension 分支未生效: %v", exp)
+		}
+	}
+
+	// 不存在的配置 → 空 map，不 panic
+	if got := loadExpectations(filepath.Join(dir, "missing.yaml")); len(got) != 0 {
+		t.Errorf("缺失配置应返回空 map, got %v", got)
+	}
+	if got := loadExpectations(""); len(got) != 0 {
+		t.Errorf("空路径应返回空 map, got %v", got)
+	}
+}
+
+func TestApplyFilterKeepsCursorVisible(t *testing.T) {
+	m := load(newTestModel())
+	// 让光标停在末项
+	m.cursor = len(m.items) - 1
+	m.ensureVisible()
+	m.query = ""
+	m.applyFilter()
+	if m.cursor != len(m.items)-1 {
+		t.Fatalf("cursor 被重置: %d", m.cursor)
+	}
+	rows := m.visibleRows()
+	if m.cursor < m.offset || m.cursor >= m.offset+rows {
+		t.Errorf("选中行不在可视区: cursor=%d offset=%d rows=%d", m.cursor, m.offset, rows)
+	}
+}

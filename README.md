@@ -7,6 +7,14 @@ macOS 默认打开方式管理器（CLI 优先）。
 > （本机实测 1.1～2.4s，重建二进制也不重置授权）。
 > 即便授权后可以批量执行，`openwith` 仍不做「配置热加载自动改系统」——每次修改都要你显式发起。详见 `writing-block.md`。
 
+## TUI
+
+直接运行 `openwith`（需要 TTY）进入交互界面：搜索 / 列表 / 看候选 / 选应用 / 看配置差异。无 TTY 时回退为打印 help。
+
+```
+↑↓ 选择   / 搜索   Enter 选择应用   d 差异   a 应用配置   r 刷新   q 退出
+```
+
 ## 能力
 
 只读（不触发任何弹窗）：
@@ -38,7 +46,7 @@ make build          # 产出 build/openwith 与 build/OpenWithHelper.app
 make test
 ```
 
-依赖：Go 1.22+、Xcode command line tools（编译 helper）、macOS 12+。
+依赖：Go 1.26+（受 `golang.org/x/sys` 约束）、Xcode command line tools（编译 helper）、macOS 12+。
 
 ## 快速开始
 
