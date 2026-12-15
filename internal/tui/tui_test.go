@@ -879,3 +879,71 @@ func TestCandidateFilteringSyncingEscStays(t *testing.T) {
 		t.Errorf("Esc 在过滤态只退出输入，不应离开候选页, mode=%v", m.mode)
 	}
 }
+
+func TestHeaderBarContent(t *testing.T) {
+	m := load(newTestModel())
+	m.width, m.height = 100, 24
+	lines := strings.Split(m.View(), "\n")
+	if !strings.Contains(lines[0], "OpenWith") || !strings.Contains(lines[0], "config-only") {
+		t.Errorf("标题栏缺内容: %q", lines[0])
+	}
+	if !strings.Contains(lines[0], "? 帮助") {
+		t.Errorf("标题栏右侧提示缺失: %q", lines[0])
+	}
+	if lipglossWidth(lines[0]) > m.contentWidth() {
+		t.Errorf("标题栏超宽: %d > %d", lipglossWidth(lines[0]), m.contentWidth())
+	}
+	// 候选页、帮助页同样有标题栏
+	u, _ := m.Update(candidatesMsg{target: m.items[0].Target, apps: []domain.App{{BundleID: "a.b", Name: "App"}}})
+	mm := u.(Model)
+	if l := strings.Split(mm.View(), "\n")[0]; !strings.Contains(l, "OpenWith") || !strings.Contains(l, "选择应用") {
+		t.Errorf("候选页标题栏缺内容: %q", l)
+	}
+	mm.showHelp = true
+	if l := strings.Split(mm.View(), "\n")[0]; !strings.Contains(l, "OpenWith") || !strings.Contains(l, "快捷键") {
+		t.Errorf("帮助页标题栏缺内容: %q", l)
+	}
+}
+
+func TestHeaderBarNarrow(t *testing.T) {
+	for _, w := range []int{10, 20, 30} {
+		for _, tc := range []struct{ left, right string }{
+			{"uti-private", "/ 搜索   ? 帮助"},
+			{"选择应用", ""},
+			{"快捷键", "Esc 关闭"},
+			{"", "x"},
+		} {
+			got := headerBar(w, tc.left, tc.right)
+			if lipglossWidth(got) > w {
+				t.Errorf("w=%d left=%q: 超宽 %d > %d", w, tc.left, lipglossWidth(got), w)
+			}
+			if !strings.Contains(got, "OpenWith") && w >= 10 {
+				t.Errorf("w=%d left=%q: 标题被完全丢弃 %q", w, tc.left, got)
+			}
+		}
+		// 候选页在窄宽度下仍能看到「选择应用」
+		m := load(newTestModel())
+		m.width, m.height = w, 24
+		u, _ := m.Update(candidatesMsg{target: m.items[0].Target, apps: []domain.App{{BundleID: "a.b", Name: "App"}}})
+		mm := u.(Model)
+		first := strings.Split(mm.View(), "\n")[0]
+		if lipglossWidth(first) > w {
+			t.Errorf("w=%d 候选页标题栏超宽: %d", w, lipglossWidth(first))
+		}
+	}
+}
+
+func TestHelpFooterAtBottomAndHeight(t *testing.T) {
+	for _, h := range []int{24, 20, 12} {
+		m := load(newTestModel())
+		m.width, m.height = 80, h
+		m.showHelp = true
+		lines := strings.Split(m.View(), "\n")
+		if len(lines) != h {
+			t.Errorf("h=%d: 帮助页行数 %d != %d", h, len(lines), h)
+		}
+		if !strings.Contains(lines[len(lines)-1], "关闭") {
+			t.Errorf("h=%d: 帮助底栏未贴底: %q", h, lines[len(lines)-1])
+		}
+	}
+}

@@ -11,7 +11,10 @@ import (
 )
 
 var (
-	styleTitle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
+	headerBg      = lipgloss.Color("61")
+	styleHdrTitle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("231")).Background(headerBg)
+	styleHdrText  = lipgloss.NewStyle().Foreground(lipgloss.Color("252")).Background(headerBg)
+	styleHdrDim   = lipgloss.NewStyle().Foreground(lipgloss.Color("146")).Background(headerBg)
 	styleSelected = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("205"))
 	styleDim      = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	styleFaint    = lipgloss.NewStyle().Foreground(lipgloss.Color("238"))
@@ -122,6 +125,23 @@ func twoCols(left, right string, width int) string {
 	return left + strings.Repeat(" ", width-lw-rw) + right
 }
 
+// headerBar 渲染一条整行的标题栏色带：左标题 + 右提示，宽度不足时只保留标题。
+func headerBar(width int, left, right string) string {
+	l := styleHdrTitle.Render(" OpenWith")
+	if left != "" {
+		l += styleHdrText.Render("  ·  " + left)
+	}
+	if right == "" {
+		return clip(l, width)
+	}
+	r := styleHdrDim.Render(right + " ")
+	gap := width - lipgloss.Width(l) - lipgloss.Width(r)
+	if gap < 1 {
+		return clip(l, width)
+	}
+	return l + styleHdrDim.Render(strings.Repeat(" ", gap)) + r
+}
+
 func (m Model) contentWidth() int {
 	w := m.width - 2
 	if w < 10 {
@@ -143,13 +163,9 @@ func (m Model) finalize(lines []string) string {
 	return strings.Join(lines, "\n")
 }
 
-// helpLineCount 与 helpLines 的行数保持一致（不含样式渲染，供滚动用）。
+// helpLineCount = 标题栏 + 空行 + 帮助正文行数（与 viewHelp 的滚动计算一致）。
 func helpLineCount() int {
-	n := 2 // 标题 + 空行
-	for _, sec := range helpSections {
-		n += 1 + len(sec.items) + 1 // 分组标题 + 条目 + 空行
-	}
-	return n
+	return 2 + len(helpBodyLines())
 }
 
 // helpVisible 返回帮助面板内容区能放下的行数（预留滚动行、分隔线、提示行 = 3 行）。
@@ -174,8 +190,8 @@ func (m *Model) clampHelp() {
 	}
 }
 
-func helpLines() []string {
-	lines := []string{styleTitle.Render("OpenWith · 快捷键"), ""}
+func helpBodyLines() []string {
+	lines := []string{}
 	for _, sec := range helpSections {
 		lines = append(lines, styleHelpKey.Render(sec.title))
 		for _, it := range sec.items {
@@ -240,11 +256,7 @@ func (m Model) viewList() string {
 	width := m.contentWidth()
 	lines := make([]string, 0, m.height)
 
-	title := styleTitle.Render("OpenWith")
-	if m.caps.EnumerateMode != "" {
-		title += "  " + styleDim.Render(string(m.caps.EnumerateMode))
-	}
-	lines = append(lines, twoCols(title, styleDim.Render("/ 搜索   ? 帮助"), width))
+	lines = append(lines, clip(headerBar(width, string(m.caps.EnumerateMode), "/ 搜索   ? 帮助"), width))
 	lines = append(lines, "")
 
 	if m.mode == modeSearch {
@@ -368,8 +380,8 @@ func (m Model) viewCandidates() string {
 	lines := make([]string, 0, m.height)
 	cur, _ := m.current()
 
-	lines = append(lines, clip(styleTitle.Render("选择应用")+"  "+m.candTarget.String(), width))
-	lines = append(lines, clip(styleDim.Render("当前: "+orDash(cur.BundleID)), width))
+	lines = append(lines, clip(headerBar(width, "选择应用", ""), width))
+	lines = append(lines, clip(styleDim.Render("目标: "+m.candTarget.String()+"   ·   当前: "+orDash(cur.BundleID)), width))
 	lines = append(lines, "")
 
 	if m.candFiltering {
@@ -443,7 +455,11 @@ func (m Model) viewCandidates() string {
 
 func (m Model) viewHelp() string {
 	width := m.contentWidth()
-	all := helpLines()
+	body := helpBodyLines()
+	all := append([]string{
+		clip(headerBar(width, "快捷键", "Esc 关闭"), width),
+		"",
+	}, body...)
 	visible := m.helpVisible()
 	if visible > len(all) {
 		visible = len(all)
