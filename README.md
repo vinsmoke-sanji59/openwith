@@ -1,0 +1,75 @@
+# OpenWith
+
+macOS 默认打开方式管理器（CLI 优先）。
+
+> **先读这条：** 从 macOS 26 起，程序化修改默认打开方式必须经过系统授权：
+> **首次**写入会弹出系统确认框，需要你点一次允许；之后同一 helper（`com.openwith.helper`）的写入静默完成
+> （本机实测 1.1～2.4s，重建二进制也不重置授权）。
+> 即便授权后可以批量执行，`openwith` 仍不做「配置热加载自动改系统」——每次修改都要你显式发起。详见 `writing-block.md`。
+
+## 能力
+
+只读（不触发任何弹窗）：
+
+| 命令 | 说明 |
+|---|---|
+| `openwith doctor` | 环境探测：macOS 版本、枚举模式、helper 与写入是否可用 |
+| `openwith ls` | 列出全部有默认处理程序的关联（本机 803 条） |
+| `openwith which .md` | 某个扩展名/UTI/scheme 当前归谁 |
+| `openwith candidates .md` | 谁能打开它（本机 15 个候选） |
+| `openwith audit` | 分布统计 + 指向已卸载应用的绑定 |
+| `openwith export` | 导出为可直接 `apply` 的 YAML |
+| `openwith diff` | 配置期望 vs 系统现状（只读） |
+| `openwith validate` | 只校验配置 |
+
+写入（首次需要系统授权，之后静默）：
+
+| 命令 | 说明 |
+|---|---|
+| `openwith set .md com.microsoft.VSCode` | 改一条 |
+| `openwith apply` | 按配置逐条改（首次弹一次授权，之后静默）；`--dry-run` 只看计划，`--only` 过滤 |
+| `openwith backup` | 备份当前关联为快照（`--out` / `--only` / `--stdout`） |
+| `openwith restore` | 按快照恢复（`--dry-run` / `--only` / `--yes`） |
+
+## 构建
+
+```sh
+make build          # 产出 build/openwith 与 build/OpenWithHelper.app
+make test
+```
+
+依赖：Go 1.22+、Xcode command line tools（编译 helper）、macOS 12+。
+
+## 快速开始
+
+```sh
+./build/openwith doctor
+./build/openwith ls | head
+./build/openwith which .md
+./build/openwith audit --top 10
+./build/openwith export > ~/defaults.yaml
+./build/openwith diff ~/defaults.yaml
+./build/openwith validate init      # 在默认路径写一份示例配置
+```
+
+## 结构
+
+```
+cmd/openwith          CLI 入口
+internal/app          cobra 命令层
+internal/domain       Target / Handler / Binding / Plan / Result
+internal/engine       Planner（只读差异）、Applier（逐条写入 + 读回验证）
+internal/config       YAML 加载、校验、原子写
+internal/platform     HandlerManager：cgo 只读 + helper 写入 + Fake
+internal/report       表格 / JSON 输出
+helper/OpenWithHelper 唯一写入通道（Swift + AppKit，NSWorkspace）
+```
+
+## 已知限制
+
+- 写入必须由 `.app` 发起：`build/OpenWithHelper.app` 需要和 `openwith` 放在一起（或设置 `OPENWITH_HELPER`）。
+- 首次写入会等你在系统弹窗里点允许（不会自己消失）；未处理时超过 60s 视为超时（退出码 2）。
+- 授权是按 helper 的 bundle id 记忆的；换了 helper 身份/换机器需要重新点一次。
+- Ctrl-C 中断后，已执行项不会回滚；`timeout` 表示**结果未确认**（系统可能已改），需要 `which` 复核。
+- `role`（viewer/editor）只能读不能写。
+- 全量枚举依赖私有符号 `_UTCopyDeclaredTypeIdentifiers`，符号消失时 `doctor` 会显示降级模式。

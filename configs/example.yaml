@@ -1,0 +1,14 @@
+version: 2
+
+defaults:
+  require_confirm: true
+  stop_on_denied: true
+  verify_after_apply: true
+
+handlers:
+  - type: extension
+    value: md
+    app: com.microsoft.VSCode
+  - type: uti
+    value: public.json
+    app: com.apple.dt.Xcode
