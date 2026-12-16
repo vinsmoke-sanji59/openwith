@@ -40,14 +40,20 @@ macOS 默认打开方式管理器（CLI 优先）。
 | `openwith backup` | 备份当前关联为快照（`--out` / `--only` / `--stdout`） |
 | `openwith restore` | 按快照恢复（`--dry-run` / `--only` / `--yes`） |
 
-## 构建
+## 构建与安装
 
 ```sh
-make build          # 产出 build/openwith 与 build/OpenWithHelper.app
+make build              # 产出单文件 build/openwith（helper 已 go:embed 内嵌）
 make test
+make install            # 装到 /usr/local/bin/openwith（PREFIX=~/.local 可改）
+make uninstall
 ```
 
 依赖：Go 1.26+（受 `golang.org/x/sys` 约束）、Xcode command line tools（编译 helper）、macOS 12+。
+
+**内嵌 helper 的工作方式**：`make build` 先把 Swift helper 编译到 `internal/helperasset/OpenWithHelper.app` 再打进主二进制。运行时首次需要写入时，会把内嵌的 `OpenWithHelper.app` 释放到 `~/Library/Caches/openwith/OpenWithHelper.app`（按内容哈希幂等，`OPENWITH_CACHE_DIR` 可改位置）。也可以用 `OPENWITH_HELPER=/path/to/OpenWithHelper` 指定外部 helper（优先于内嵌）。
+
+**分发与 Gatekeeper**：本机 `make build` 的产物没有 quarantine 属性，直接能跑；如果把二进制发给别人，Mach-O 会被 Gatekeeper 拦（未做 Developer ID 签名与公证），对方可用 `xattr -d com.apple.quarantine ./openwith` 或自行 `go build`。
 
 ## 快速开始
 
@@ -70,13 +76,14 @@ internal/domain       Target / Handler / Binding / Plan / Result
 internal/engine       Planner（只读差异）、Applier（逐条写入 + 读回验证）
 internal/config       YAML 加载、校验、原子写
 internal/platform     HandlerManager：cgo 只读 + helper 写入 + Fake
+internal/helperasset  内嵌 OpenWithHelper.app（go:embed + 内容哈希）
 internal/report       表格 / JSON 输出
 helper/OpenWithHelper 唯一写入通道（Swift + AppKit，NSWorkspace）
 ```
 
 ## 已知限制
 
-- 写入必须由 `.app` 发起：`build/OpenWithHelper.app` 需要和 `openwith` 放在一起（或设置 `OPENWITH_HELPER`）。
+- 写入必须由 `.app` 发起：优先用 `OPENWITH_HELPER` 指定的外部 helper，其次用同目录的 `OpenWithHelper.app`，最后回退到内嵌 helper（释放到 `~/Library/Caches/openwith/`）。
 - 首次写入会等你在系统弹窗里点允许（不会自己消失）；未处理时超过 60s 视为超时（退出码 2）。
 - 授权是按 helper 的 bundle id 记忆的；换了 helper 身份/换机器需要重新点一次。
 - Ctrl-C 中断后，已执行项不会回滚；`timeout` 表示**结果未确认**（系统可能已改），需要 `which` 复核。

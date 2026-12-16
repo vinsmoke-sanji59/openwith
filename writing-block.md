@@ -546,11 +546,15 @@ YAML 规范、`diff`、`validate`、`backup`/`restore`（快照版本校验、`-
 
 列表/搜索/详情/候选/写入状态机/`AwaitingConsent`。
 
-### Phase 5：发布（待做）
+### Phase 5：发布（已完成；brew tap 未做，改用 make install）
 
-`go:embed` helper、签名与公证说明、`brew` tap 或安装脚本、README（**必须用大字写明「每条修改需要点击一次系统确认框」**）。
+- `internal/helperasset`：`go:embed` 内嵌 `OpenWithHelper.app`（构建时由 `scripts/build-helper.sh` 生成到 `internal/helperasset/`，未构建时只有 `Contents/Resources/PLACEHOLDER` 占位，`Available()` 为 false）。
+- 运行期首次需要 helper 时释放到 `~/Library/Caches/openwith/OpenWithHelper.app`（内容哈希幂等；`OPENWITH_CACHE_DIR` 可覆盖；`OPENWITH_HELPER` 指定外部 helper 优先）。
+- `make build` 产出单文件 `build/openwith`；`make install PREFIX=~/.local` 安装；`make uninstall` 卸载。
+- README 更新：构建/安装/分发 Gatekeeper 说明、首次写入需系统确认的醒目提示、已知限制。
+- 不做：Developer ID 签名与公证（本地构建不需要；对外分发需自行处理）、brew tap（用 make install 替代）。
 
-**可发布最小版本 = Phase 0 + Phase 1（约 1 周）。**
+**可发布最小版本 = Phase 0 + Phase 1（约 1 周）。当前完整可发布（Phase 0–5 完成）。**
 
 ---
 

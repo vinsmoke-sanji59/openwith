@@ -1,0 +1,2 @@
+Placeholder so `go:embed OpenWithHelper.app` compiles before the helper is built.
+Run `make helper` / `make build` to populate Contents/ with the real OpenWithHelper.app.

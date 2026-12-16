@@ -29,7 +29,7 @@ func newDoctorCmd(g *globals) *cobra.Command {
 			}
 			fmt.Fprintf(os.Stdout, "Role 可写         : %v（macOS 不提供 role 维度写入）\n", caps.RoleWritable)
 			if !caps.WriteSupported {
-				fmt.Fprintln(os.Stdout, "\n提示：写入需要 helper，请运行 make helper 后把 build/OpenWithHelper.app 放在二进制旁边。")
+				fmt.Fprintln(os.Stdout, "\n提示：写入需要 helper。请用 `make build` 重新构建（内嵌 helper），或设置 OPENWITH_HELPER 指定外部 OpenWithHelper。")
 			}
 			return nil
 		},

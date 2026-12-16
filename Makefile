@@ -1,8 +1,8 @@
 BIN     := build/openwith
-HELPER  := build/OpenWithHelper.app
 GOFLAGS := -trimpath
+PREFIX  ?= /usr/local
 
-.PHONY: all build helper test fmt vet clean run
+.PHONY: all build helper test fmt vet clean run install uninstall
 
 all: build
 
@@ -23,8 +23,16 @@ fmt:
 vet:
 	go vet ./...
 
+install: build
+	install -d $(DESTDIR)$(PREFIX)/bin
+	install -m 0755 $(BIN) $(DESTDIR)$(PREFIX)/bin/openwith
+	@echo "installed $(DESTDIR)$(PREFIX)/bin/openwith"
+
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/openwith
+
 clean:
-	rm -rf build
+	rm -rf build internal/helperasset/OpenWithHelper.app/Contents/MacOS internal/helperasset/OpenWithHelper.app/Contents/_CodeSignature internal/helperasset/OpenWithHelper.app/Contents/Info.plist
 
 run: build
 	./$(BIN)

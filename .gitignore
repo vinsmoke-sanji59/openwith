@@ -6,3 +6,8 @@ coverage.txt
 .DS_Store
 .idea/
 .vscode/
+
+# 内嵌 helper 构建产物（Contents/Resources/PLACEHOLDER 需要提交，保证未构建时 go:embed 可编译）
+/internal/helperasset/OpenWithHelper.app/Contents/MacOS/
+/internal/helperasset/OpenWithHelper.app/Contents/Info.plist
+/internal/helperasset/OpenWithHelper.app/Contents/_CodeSignature/

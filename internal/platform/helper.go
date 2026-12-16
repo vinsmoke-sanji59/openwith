@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guanzilan/openwith/internal/domain"
+	"github.com/guanzilan/openwith/internal/helperasset"
 )
 
 // ErrDenied 表示用户在系统确认框中拒绝（-128 userCanceledErr）。
@@ -46,8 +47,10 @@ type helperResp struct {
 }
 
 type helperClient struct {
-	path string
-	mu   sync.Mutex
+	// path 为外部 helper 路径；为空且 embedded 为 true 表示使用内嵌 helper（首次写入时才释放）。
+	path     string
+	embedded bool
+	mu       sync.Mutex
 }
 
 func newHelperClient(explicit string) (*helperClient, error) {
@@ -56,19 +59,57 @@ func newHelperClient(explicit string) (*helperClient, error) {
 		p = os.Getenv("OPENWITH_HELPER")
 	}
 	if p == "" {
-		p = discoverHelper()
+		p = discoverExternalHelper()
 	}
-	if p == "" {
-		return nil, errors.New("helper not found")
+	if p != "" {
+		if st, err := os.Stat(p); err != nil || st.IsDir() {
+			return nil, fmt.Errorf("helper not executable: %s", p)
+		}
+		return &helperClient{path: p}, nil
 	}
-	if st, err := os.Stat(p); err != nil || st.IsDir() {
-		return nil, fmt.Errorf("helper not executable: %s", p)
+	// 没有外部 helper：如果构建时嵌入了，就走延迟释放（只读命令不产生磁盘写副作用）
+	if helperasset.Available() {
+		return &helperClient{embedded: true}, nil
 	}
-	return &helperClient{path: p}, nil
+	return nil, errors.New("helper not found")
 }
 
-// discoverHelper 按顺序查找 helper 可执行文件。
-func discoverHelper() string {
+// displayPath 用于 doctor 展示：外部路径 / 已释放的缓存路径 / 内嵌说明。
+// 只读探测缓存，不触发释放。
+func (h *helperClient) displayPath() string {
+	h.mu.Lock()
+	p := h.path
+	h.mu.Unlock()
+	if p != "" {
+		return p
+	}
+	base := cacheBase()
+	final := filepath.Join(base, helperasset.Root)
+	if cachedHelperOK(base, final) {
+		return helperExePath(final)
+	}
+	return "内嵌（首次写入时释放到 " + base + "）"
+}
+
+// resolvePath 在真正写入前解析可执行文件路径：内嵌模式在此才释放 helper。
+// 调用方需已持有 h.mu。
+func (h *helperClient) resolvePathLocked() (string, error) {
+	if h.path != "" {
+		return h.path, nil
+	}
+	if !h.embedded {
+		return "", errors.New("helper not available")
+	}
+	p, err := embeddedHelper()
+	if err != nil {
+		return "", fmt.Errorf("释放内嵌 helper 失败: %w", err)
+	}
+	h.path = p
+	return p, nil
+}
+
+// discoverExternalHelper 只在外部位置找 helper（不做内嵌释放）。
+func discoverExternalHelper() string {
 	var candidates []string
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
@@ -96,9 +137,13 @@ func (h *helperClient) Set(ctx context.Context, kind, value, bundleID string) er
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
+	path, err := h.resolvePathLocked()
+	if err != nil {
+		return err
+	}
 	// 不用 CommandContext：先按协议关 stdin 让 helper 收尾，宽限期后再强制结束，
 	// 避免 SIGKILL 截断「已提交给系统」的写入。
-	cmd := exec.Command(h.path)
+	cmd := exec.Command(path)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err

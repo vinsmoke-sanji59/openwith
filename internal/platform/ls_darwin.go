@@ -271,7 +271,7 @@ func (m *darwinManager) Capabilities(ctx context.Context) (Capabilities, error) 
 		}
 		if m.helper != nil {
 			m.caps.WriteSupported = true
-			m.caps.HelperPath = m.helper.path
+			m.caps.HelperPath = m.helper.displayPath()
 		} else {
 			m.caps.HelperErr = helperHint()
 		}
@@ -497,5 +497,5 @@ func helperHint() string {
 	if p := os.Getenv("OPENWITH_HELPER"); p != "" {
 		return "OPENWITH_HELPER=" + p + " not usable"
 	}
-	return "OpenWithHelper.app not found (run make helper)"
+	return "helper not found（run make build 以嵌入 helper，或设置 OPENWITH_HELPER）"
 }
