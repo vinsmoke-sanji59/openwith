@@ -5,7 +5,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/guanzilan/openwith/internal/platform"
+	"github.com/vinsmoke-sanji59/openwith/internal/platform"
 )
 
 // Run 启动 TUI（备用屏幕，Ctrl-C / q 退出）。

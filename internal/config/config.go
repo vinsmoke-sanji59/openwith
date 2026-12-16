@@ -9,7 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/guanzilan/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
 )
 
 // SupportedVersion 是当前支持的配置版本。未知版本只允许 validate。

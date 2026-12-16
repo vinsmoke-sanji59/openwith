@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guanzilan/openwith/internal/helperasset"
+	"github.com/vinsmoke-sanji59/openwith/internal/helperasset"
 )
 
 // lockWaitTimeout 等待其他进程释放释放锁的最长时间。

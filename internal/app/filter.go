@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/guanzilan/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
 )
 
 // matchOnly 判断某个目标是否命中 --only 模式。

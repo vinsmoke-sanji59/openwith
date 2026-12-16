@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/guanzilan/openwith/internal/config"
-	"github.com/guanzilan/openwith/internal/domain"
-	"github.com/guanzilan/openwith/internal/storage"
+	"github.com/vinsmoke-sanji59/openwith/internal/config"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/storage"
 )
 
 func newBackupCmd(g *globals) *cobra.Command {

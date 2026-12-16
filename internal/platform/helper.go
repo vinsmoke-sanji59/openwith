@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guanzilan/openwith/internal/domain"
-	"github.com/guanzilan/openwith/internal/helperasset"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/helperasset"
 )
 
 // ErrDenied 表示用户在系统确认框中拒绝（-128 userCanceledErr）。

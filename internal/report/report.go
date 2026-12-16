@@ -9,7 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/guanzilan/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
 )
 
 func primaryExtension(b domain.Binding) string {

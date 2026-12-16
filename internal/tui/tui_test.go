@@ -9,8 +9,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/guanzilan/openwith/internal/domain"
-	"github.com/guanzilan/openwith/internal/platform"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/platform"
 )
 
 func testBindings() []domain.Binding {

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/guanzilan/openwith/internal/config"
-	"github.com/guanzilan/openwith/internal/domain"
-	"github.com/guanzilan/openwith/internal/platform"
+	"github.com/vinsmoke-sanji59/openwith/internal/config"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/platform"
 )
 
 type Planner struct {

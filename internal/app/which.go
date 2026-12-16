@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"github.com/spf13/cobra"
 
-	"github.com/guanzilan/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
 )
 
 func newWhichCmd(g *globals) *cobra.Command {

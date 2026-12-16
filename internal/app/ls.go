@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/guanzilan/openwith/internal/domain"
-	"github.com/guanzilan/openwith/internal/report"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/report"
 )
 
 func newLsCmd(g *globals) *cobra.Command {

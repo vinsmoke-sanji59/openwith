@@ -9,10 +9,10 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/guanzilan/openwith/internal/config"
-	"github.com/guanzilan/openwith/internal/domain"
-	"github.com/guanzilan/openwith/internal/engine"
-	"github.com/guanzilan/openwith/internal/platform"
+	"github.com/vinsmoke-sanji59/openwith/internal/config"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/engine"
+	"github.com/vinsmoke-sanji59/openwith/internal/platform"
 )
 
 type mode int

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/guanzilan/openwith/internal/domain"
-	"github.com/guanzilan/openwith/internal/platform"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/platform"
 )
 
 type Applier struct {

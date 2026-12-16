@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/guanzilan/openwith/internal/app"
+	"github.com/vinsmoke-sanji59/openwith/internal/app"
 )
 
 func main() {

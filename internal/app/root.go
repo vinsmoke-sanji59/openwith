@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/guanzilan/openwith/internal/config"
-	"github.com/guanzilan/openwith/internal/platform"
-	"github.com/guanzilan/openwith/internal/tui"
+	"github.com/vinsmoke-sanji59/openwith/internal/config"
+	"github.com/vinsmoke-sanji59/openwith/internal/platform"
+	"github.com/vinsmoke-sanji59/openwith/internal/tui"
 	"golang.org/x/term"
 )
 

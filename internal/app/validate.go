@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/guanzilan/openwith/internal/config"
+	"github.com/vinsmoke-sanji59/openwith/internal/config"
 )
 
 func newValidateCmd(g *globals) *cobra.Command {

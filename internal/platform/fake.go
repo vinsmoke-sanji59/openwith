@@ -5,7 +5,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/guanzilan/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
 )
 
 // FakeManager 是测试与离线调试用的 HandlerManager 实现。

@@ -1,4 +1,4 @@
-module github.com/guanzilan/openwith
+module github.com/vinsmoke-sanji59/openwith
 
 go 1.26.0
 

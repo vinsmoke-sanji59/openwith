@@ -89,3 +89,7 @@ helper/OpenWithHelper 唯一写入通道（Swift + AppKit，NSWorkspace）
 - Ctrl-C 中断后，已执行项不会回滚；`timeout` 表示**结果未确认**（系统可能已改），需要 `which` 复核。
 - `role`（viewer/editor）只能读不能写。
 - 全量枚举依赖私有符号 `_UTCopyDeclaredTypeIdentifiers`，符号消失时 `doctor` 会显示降级模式。
+
+## License
+
+MIT © sanji

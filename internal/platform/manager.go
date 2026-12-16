@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/guanzilan/openwith/internal/domain"
+	"github.com/vinsmoke-sanji59/openwith/internal/domain"
 )
 
 // EnumerateMode 说明当前使用的枚举来源。
