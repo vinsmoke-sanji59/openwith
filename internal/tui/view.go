@@ -20,6 +20,7 @@ var (
 	styleFaint    = lipgloss.NewStyle().Foreground(lipgloss.Color("238"))
 	styleErr      = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
 	styleOK       = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	styleWarn     = lipgloss.NewStyle().Foreground(lipgloss.Color("220"))
 	styleKey      = lipgloss.NewStyle().Foreground(lipgloss.Color("231")).Background(lipgloss.Color("238")).Padding(0, 1)
 	styleKeyDesc  = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 	styleHelpKey  = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
@@ -60,7 +61,18 @@ func fit(s string, w int) string {
 		return ""
 	}
 	if lipgloss.Width(s) > w {
-		s = lipgloss.NewStyle().MaxWidth(w).Render(s)
+		// 按显示宽度截断到 w-1，再补一个 … 作为截断提示
+		var out []rune
+		cur := 0
+		for _, r := range s {
+			rw := lipgloss.Width(string(r))
+			if cur+rw > w-1 {
+				break
+			}
+			out = append(out, r)
+			cur += rw
+		}
+		s = string(out) + "…"
 	}
 	return s + strings.Repeat(" ", w-lipgloss.Width(s))
 }
@@ -177,8 +189,8 @@ func (m Model) finalize(lines []string) string {
 }
 
 // helpLineCount = 标题栏 + 空行 + 帮助正文行数（与 viewHelp 的滚动计算一致）。
-func helpLineCount() int {
-	return 2 + len(helpBodyLines())
+func (m Model) helpLineCount() int {
+	return 2 + len(m.helpBodyLines())
 }
 
 // helpVisible 返回帮助面板内容区能放下的行数（预留滚动行、分隔线、提示行 = 3 行）。
@@ -191,7 +203,7 @@ func (m Model) helpVisible() int {
 }
 
 func (m *Model) clampHelp() {
-	maxOffset := helpLineCount() - m.helpVisible()
+	maxOffset := m.helpLineCount() - m.helpVisible()
 	if maxOffset < 0 {
 		maxOffset = 0
 	}
@@ -203,7 +215,7 @@ func (m *Model) clampHelp() {
 	}
 }
 
-func helpBodyLines() []string {
+func (m Model) helpBodyLines() []string {
 	lines := []string{}
 	for _, sec := range helpSections {
 		lines = append(lines, styleHelpKey.Render(sec.title))
@@ -212,6 +224,11 @@ func helpBodyLines() []string {
 		}
 		lines = append(lines, "")
 	}
+	cfg := m.configPath
+	if cfg == "" {
+		cfg = "（未找到）"
+	}
+	lines = append(lines, "   "+padRight("配置文件", 12)+" "+styleKeyDesc.Render(cfg))
 	return lines
 }
 
@@ -353,10 +370,14 @@ func (m Model) viewList() string {
 				expect += "（一致）"
 			}
 		}
+		appField := displayApp(bb) + " (" + orDash(bb.BundleID) + ")"
+		if bb.Stale {
+			appField += "  ⚠ 已失效"
+		}
 		fields := []string{
 			"详情",
 			orDash("." + firstExt(bb)),
-			displayApp(bb) + " (" + orDash(bb.BundleID) + ")",
+			appField,
 			"期望 " + expect,
 			bb.UTI,
 			"扩展名 " + exts,
@@ -376,7 +397,11 @@ func (m Model) viewList() string {
 	}
 	switch {
 	case m.statusErr:
-		left = styleErr.Render(left)
+		if strings.HasPrefix(m.status, "⚠") || strings.HasPrefix(m.status, "⏱") {
+			left = styleWarn.Render(left)
+		} else {
+			left = styleErr.Render(left)
+		}
 	case strings.HasPrefix(m.status, "✅"):
 		left = styleOK.Render(left)
 	}
@@ -391,7 +416,11 @@ func (m Model) viewList() string {
 	stat := fmt.Sprintf("共 %d   显示 %d   %s   %d/%d", len(m.all), len(m.items), writeStr, pos, len(m.items))
 	lines = append(lines, twoCols(left, styleDim.Render(stat), width))
 
-	lines = append(lines, renderHints(listHints, width))
+	hints := listHints
+	if m.mode == modeSearch {
+		hints = searchHints
+	}
+	lines = append(lines, renderHints(hints, width))
 	return m.finalize(lines)
 }
 
@@ -475,7 +504,7 @@ func (m Model) viewCandidates() string {
 
 func (m Model) viewHelp() string {
 	width := m.contentWidth()
-	body := helpBodyLines()
+	body := m.helpBodyLines()
 	all := append([]string{
 		clip(headerBar(width, "快捷键", "Esc 关闭"), width),
 		"",

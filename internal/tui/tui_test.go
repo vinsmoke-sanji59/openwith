@@ -193,7 +193,7 @@ func TestSyncingBlocksKeys(t *testing.T) {
 	m := load(newTestModel())
 	u, _ := m.Update(candidatesMsg{
 		target: m.items[0].Target,
-		apps:   []domain.App{{BundleID: "com.microsoft.VSCode"}},
+		apps:   []domain.App{{BundleID: "other.app"}},
 	})
 	m = u.(Model)
 	u, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -437,7 +437,7 @@ func TestHelpScrollClamps(t *testing.T) {
 		u, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
 		m = u.(Model)
 	}
-	maxOffset := helpLineCount() - m.helpVisible()
+	maxOffset := m.helpLineCount() - m.helpVisible()
 	if maxOffset < 0 {
 		maxOffset = 0
 	}
@@ -1117,5 +1117,160 @@ func TestCandidatesHeightAtWidths(t *testing.T) {
 				t.Errorf("w=%d h=%d: 底栏缺少提示 %q", w, h, lines[len(lines)-1])
 			}
 		}
+	}
+}
+
+func TestSlashPrefillsExistingQuery(t *testing.T) {
+	m := load(newTestModel())
+	m.query = "md"
+	m.applyFilter()
+	u, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	m = u.(Model)
+	if m.mode != modeSearch {
+		t.Fatal("应进入搜索模式")
+	}
+	if got := m.search.Value(); got != "md" {
+		t.Errorf("搜索框应预填当前过滤词 md, got %q", got)
+	}
+}
+
+func TestEscInListClearsFilter(t *testing.T) {
+	m := load(newTestModel())
+	m.query = "md"
+	m.applyFilter()
+	if len(m.items) != 1 {
+		t.Fatalf("precondition items=%d", len(m.items))
+	}
+	u, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = u.(Model)
+	if m.query != "" || len(m.items) != 2 {
+		t.Errorf("列表态 Esc 应清空过滤: q=%q items=%d", m.query, len(m.items))
+	}
+	// 没有过滤时 Esc 无操作
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = u.(Model)
+	if m.mode != modeList {
+		t.Error("Esc 不应切换模式")
+	}
+}
+
+func TestCandidateEnterOnCurrentAppShortCircuits(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(candidatesMsg{
+		target: m.items[0].Target,
+		apps:   []domain.App{{BundleID: "com.microsoft.VSCode", Name: "Code"}, {BundleID: "other.app", Name: "Other"}},
+	})
+	m = u.(Model)
+	// 先过滤一下，验证短路后过滤状态也被清理
+	m.candQuery = "code"
+	m.applyCandFilter()
+	u, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = u.(Model)
+	if cmd != nil {
+		t.Error("选中当前已是的 app 不应发起写入")
+	}
+	if m.syncing {
+		t.Error("不应进入 syncing")
+	}
+	if m.mode != modeList {
+		t.Errorf("应回到列表, mode=%v", m.mode)
+	}
+	if !strings.Contains(m.status, "已一致") {
+		t.Errorf("状态应提示已一致: %q", m.status)
+	}
+	if len(m.candidates) != 0 || len(m.candView) != 0 || m.candQuery != "" || m.candFiltering {
+		t.Errorf("短路后未清理候选状态: candidates=%d view=%d q=%q filtering=%v",
+			len(m.candidates), len(m.candView), m.candQuery, m.candFiltering)
+	}
+}
+
+func TestSearchEscRestoresPreviousFilter(t *testing.T) {
+	m := load(newTestModel())
+	m.query = "md"
+	m.applyFilter()
+	if len(m.items) != 1 {
+		t.Fatalf("precondition items=%d", len(m.items))
+	}
+	u, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	m = u.(Model)
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = u.(Model) // "mdx" 无匹配
+	if len(m.items) != 0 {
+		t.Fatalf("输入 x 后应无匹配, got %d", len(m.items))
+	}
+	u, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = u.(Model)
+	if m.mode != modeList || m.query != "md" || len(m.items) != 1 {
+		t.Errorf("搜索态 Esc 应恢复进入前的过滤词: mode=%v q=%q items=%d", m.mode, m.query, len(m.items))
+	}
+}
+
+func TestHelpLineCountWithConfigPath(t *testing.T) {
+	m := load(newTestModel())
+	c0 := m.helpLineCount()
+	m.configPath = "/tmp/ow-demo-config.yaml"
+	c1 := m.helpLineCount()
+	if c0 != c1 {
+		t.Errorf("配置文件行应始终占 1 行: %d vs %d", c0, c1)
+	}
+	m.width, m.height = 80, 24
+	m.showHelp = true
+	if lines := strings.Split(m.View(), "\n"); len(lines) != 24 {
+		t.Errorf("带 configPath 帮助页行数 %d != 24", len(lines))
+	}
+	// 滚到底后能看到配置文件路径
+	for i := 0; i < 30; i++ {
+		u, _ := m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+		m = u.(Model)
+	}
+	if !strings.Contains(m.View(), "/tmp/ow-demo-config.yaml") {
+		t.Errorf("帮助页滚到底应显示配置文件路径:\n%s", m.View())
+	}
+}
+
+func TestFitWideCharsAndTinyWidths(t *testing.T) {
+	for _, w := range []int{1, 2, 3, 6, 9} {
+		for _, s := range []string{"abc", "中文中文中文", "a中b文c"} {
+			got := fit(s, w)
+			if lipglossWidth(got) != w {
+				t.Errorf("fit(%q,%d) 宽度=%d, want %d (got %q)", s, w, lipglossWidth(got), w, got)
+			}
+		}
+	}
+}
+
+func TestFitAddsEllipsis(t *testing.T) {
+	got := fit("averyverylongname", 8)
+	if lipglossWidth(got) != 8 {
+		t.Fatalf("width=%d want 8", lipglossWidth(got))
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Errorf("截断应带省略号: %q", got)
+	}
+	if got != "averyve…" {
+		t.Errorf("截断结果应为 averyve…, got %q", got)
+	}
+}
+
+func TestSearchHintBarShownInSearchMode(t *testing.T) {
+	m := load(newTestModel())
+	u, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	m = u.(Model)
+	v := m.View()
+	if !strings.Contains(v, "确认") || !strings.Contains(v, "取消") {
+		t.Errorf("搜索态提示栏应显示搜索提示:\\n%s", v)
+	}
+}
+
+func TestDetailShowsStaleMarker(t *testing.T) {
+	items := testBindings()
+	for i := range items {
+		items[i].Stale = true
+	}
+	m := newTestModel()
+	u, _ := m.Update(loadedMsg{items: items})
+	m = u.(Model)
+	if v := m.View(); !strings.Contains(v, "已失效") {
+		t.Errorf("详情行应标注已失效:\\n%s", v)
 	}
 }

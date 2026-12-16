@@ -82,6 +82,9 @@ type Model struct {
 	// pendingFocus：写入/刷新后要把光标定位到该 target（按 target.String() 匹配）。
 	pendingFocus string
 
+	// searchPrev：进入搜索输入前的过滤词；Esc 取消时恢复它（而不是清空）。
+	searchPrev string
+
 	status    string
 	statusErr bool
 }

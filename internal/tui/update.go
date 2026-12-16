@@ -156,7 +156,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.helpOffset--
 			}
 		case "down", "j":
-			if m.helpOffset < helpLineCount() {
+			if m.helpOffset < m.helpLineCount() {
 				m.helpOffset++
 			}
 			m.clampHelp()
@@ -174,10 +174,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case modeSearch:
 		switch k {
 		case "esc":
+			// 取消本次搜索：恢复进入搜索前的过滤词（列表态 Esc 才是清空过滤）
 			m.mode = modeList
-			m.query = ""
+			m.query = m.searchPrev
 			m.search.Blur()
-			m.search.SetValue("")
+			m.search.SetValue(m.query)
 			m.applyFilter()
 			return m, nil
 		case "enter":
@@ -248,6 +249,15 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			app := m.candView[m.candCursor]
+			if cur, ok := m.current(); ok && cur.BundleID == app.BundleID {
+				m.mode = modeList
+				m.candidates = nil
+				m.candView = nil
+				m.candQuery = ""
+				m.status = fmt.Sprintf("已一致：%s 已经是 %s，无需修改", m.candTarget.String(), app.BundleID)
+				m.statusErr = false
+				return m, nil
+			}
 			m.syncing = true
 			m.statusErr = false
 			m.status = fmt.Sprintf("⏳ 正在写入 %s → %s（若弹出系统确认框请点击允许）",
@@ -293,11 +303,23 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.cursor = 0
 			}
 			m.ensureVisible()
+		case "esc":
+			// 列表态 Esc：清空过滤（若没有过滤则无操作）
+			if m.query != "" {
+				m.query = ""
+				m.search.SetValue("")
+				m.applyFilter()
+				m.status = "已清空过滤"
+				m.statusErr = false
+			}
+			return m, nil
 		case "/":
 			m.mode = modeSearch
-			m.search.Focus()
-			m.search.SetValue("")
-			return m, nil
+			m.searchPrev = m.query
+			m.search.SetValue(m.query)
+			m.search.CursorEnd()
+			cmd := m.search.Focus()
+			return m, cmd
 		case "enter":
 			if m.syncing {
 				m.status = "⏳ 正在写入，请稍候（Ctrl-C 可强制退出）"
