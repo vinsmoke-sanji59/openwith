@@ -248,9 +248,9 @@ func (m Model) expectedFor(b domain.Binding) (string, bool) {
 	return app, ok
 }
 
-// visibleRows 是列表区能放的行数：总高度减去固定开销（标题/空行/表头 + footer 4 行 + 搜索行）。
+// visibleRows 是列表区能放的行数：总高度减去固定开销（标题/空行/表头 + footer 5 行 + 搜索行）。
 func (m Model) visibleRows() int {
-	overhead := 7
+	overhead := 8
 	if m.hasSearchLine() {
 		overhead++
 	}

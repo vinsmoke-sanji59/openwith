@@ -159,12 +159,12 @@ func headerBar(width int, left, right string) string {
 	if right == "" {
 		return clip(l, width)
 	}
-	r := styleHdrDim.Render(right + " ")
+	r := styleHdrTitle.Render(right + " ")
 	gap := width - lipgloss.Width(l) - lipgloss.Width(r)
 	if gap < 1 {
 		return clip(l, width)
 	}
-	return l + styleHdrDim.Render(strings.Repeat(" ", gap)) + r
+	return l + styleHdrTitle.Render(strings.Repeat(" ", gap)) + r
 }
 
 func (m Model) contentWidth() int {
@@ -193,9 +193,9 @@ func (m Model) helpLineCount() int {
 	return 2 + len(m.helpBodyLines())
 }
 
-// helpVisible 返回帮助面板内容区能放下的行数（预留滚动行、分隔线、提示行 = 3 行）。
+// helpVisible 返回帮助面板内容区能放下的行数（预留滚动行、分隔线、空行、提示行 = 4 行）。
 func (m Model) helpVisible() int {
-	v := m.height - 3
+	v := m.height - 4
 	if v < 1 {
 		v = 1
 	}
@@ -314,8 +314,8 @@ func (m Model) viewList() string {
 	// 列头：整行色带（白字深底），和内容行明显区分
 	lines = append(lines, styleColHdr.Render(fit("  "+fit("EXT", extW)+" "+fit("APP", appW), width)))
 
-	// footer = 分隔线 + 详情 + 状态 + 提示
-	const footer = 4
+	// footer = 分隔线 + 详情 + 状态 + 空行 + 提示
+	const footer = 5
 	avail := m.height - len(lines) - footer
 	if avail < 1 {
 		avail = 1
@@ -416,6 +416,7 @@ func (m Model) viewList() string {
 	stat := fmt.Sprintf("共 %d   显示 %d   %s   %d/%d", len(m.all), len(m.items), writeStr, pos, len(m.items))
 	lines = append(lines, twoCols(left, styleDim.Render(stat), width))
 
+	lines = append(lines, "")
 	hints := listHints
 	if m.mode == modeSearch {
 		hints = searchHints
@@ -532,6 +533,10 @@ func (m Model) viewHelp() string {
 		lines = append(lines, "")
 	}
 	lines = append(lines, styleFaint.Render(strings.Repeat("─", width)))
+	if m.height > 4 {
+		// 极矮终端（<=4 行）省掉这行空行，保证提示行不被裁掉
+		lines = append(lines, "")
+	}
 	lines = append(lines, renderHints(helpHints, width))
 	return m.finalize(lines)
 }

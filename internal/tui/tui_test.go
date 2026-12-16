@@ -701,8 +701,11 @@ func TestFooterStaysAtBottom(t *testing.T) {
 		if !strings.Contains(lines[len(lines)-1], "退出") {
 			t.Errorf("%s: 底栏未贴底, last=%q", c.name, lines[len(lines)-1])
 		}
-		if !strings.Contains(lines[len(lines)-2], "共 ") {
-			t.Errorf("%s: 状态行应在底栏上一行, got %q", c.name, lines[len(lines)-2])
+		if strings.TrimSpace(lines[len(lines)-2]) != "" {
+			t.Errorf("%s: 提示行上方应为空行, got %q", c.name, lines[len(lines)-2])
+		}
+		if !strings.Contains(lines[len(lines)-3], "共 ") {
+			t.Errorf("%s: 状态行应在空行上一行, got %q", c.name, lines[len(lines)-3])
 		}
 	}
 }
@@ -1272,5 +1275,33 @@ func TestDetailShowsStaleMarker(t *testing.T) {
 	m = u.(Model)
 	if v := m.View(); !strings.Contains(v, "已失效") {
 		t.Errorf("详情行应标注已失效:\\n%s", v)
+	}
+}
+
+func TestHelpTinyHeightKeepsHints(t *testing.T) {
+	m := load(newTestModel())
+	m.width, m.height = 60, 4
+	m.showHelp = true
+	lines := strings.Split(m.View(), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("行数 %d != 4", len(lines))
+	}
+	if !strings.Contains(lines[0], "快捷键") {
+		t.Errorf("第 0 行应为标题: %q", lines[0])
+	}
+	if !strings.Contains(lines[3], "返回") || !strings.Contains(lines[3], "关闭") {
+		t.Errorf("最后一行应为提示行且不被裁掉: %q", lines[3])
+	}
+}
+
+func TestListHintHasBlankLineAbove(t *testing.T) {
+	m := load(newTestModel())
+	m.width, m.height = 80, 24
+	lines := strings.Split(m.View(), "\n")
+	if strings.TrimSpace(lines[len(lines)-2]) != "" {
+		t.Errorf("提示行上方应为空行: %q", lines[len(lines)-2])
+	}
+	if !strings.Contains(lines[len(lines)-1], "退出") {
+		t.Errorf("最后一行应为提示行: %q", lines[len(lines)-1])
 	}
 }
