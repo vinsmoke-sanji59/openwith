@@ -2,7 +2,7 @@ BIN     := build/openwith
 GOFLAGS := -trimpath
 PREFIX  ?= /usr/local
 
-.PHONY: all build helper test fmt vet clean run install uninstall
+.PHONY: all build helper test fmt vet clean run install uninstall release
 
 all: build
 
@@ -39,3 +39,6 @@ run: build
 
 phase0:
 	@sh scripts/phase0-write.sh
+
+release:
+	@sh scripts/release.sh

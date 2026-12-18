@@ -40,16 +40,42 @@ macOS 默认打开方式管理器（CLI 优先）。
 | `openwith backup` | 备份当前关联为快照（`--out` / `--only` / `--stdout`） |
 | `openwith restore` | 按快照恢复（`--dry-run` / `--only` / `--yes`） |
 
-## 构建与安装
+## 安装
+
+### 直接下载（普通用户，推荐）
+
+从 [Releases](https://github.com/vinsmoke-sanji59/openwith/releases) 下载对应架构的单文件：
+
+| 平台 | 文件 |
+|---|---|
+| Apple Silicon | `openwith-darwin-arm64` |
+| Intel | `openwith-darwin-amd64` |
 
 ```sh
-make build              # 产出单文件 build/openwith（helper 已 go:embed 内嵌）
+curl -LO https://github.com/vinsmoke-sanji59/openwith/releases/latest/download/openwith-darwin-arm64
+chmod +x openwith-darwin-arm64
+sudo mv openwith-darwin-arm64 /usr/local/bin/openwith
+openwith doctor
+```
+
+不需要下载源码，也不需要装 Go——helper 已 `go:embed` 在二进制里。
+用浏览器下载会被 Gatekeeper 加 quarantine 标记，执行 `xattr -d com.apple.quarantine ./openwith` 即可（`curl` 下载不会）。
+
+### 从源码构建 / 安装
+
+```sh
+git clone https://github.com/vinsmoke-sanji59/openwith.git
+cd openwith
+make build              # 产出单文件 build/openwith（helper 已内嵌）
 make test
 make install            # 装到 /usr/local/bin/openwith（PREFIX=~/.local 可改）
 make uninstall
+make release            # 生成 dist/openwith-darwin-{arm64,amd64} + SHA256SUMS
 ```
 
 依赖：Go 1.26+（受 `golang.org/x/sys` 约束）、Xcode command line tools（编译 helper）、macOS 12+。
+
+> 说明：`go install github.com/vinsmoke-sanji59/openwith@latest` 也能装上，但仓库里只提交了 `PLACEHOLDER` 占位（helper 是构建时由 swiftc 编译的），走 `go install` 出来的二进制不含内嵌 helper，只读功能可用、写入不可用——需要写入请用 Release 二进制或 `make build`。
 
 **内嵌 helper 的工作方式**：`make build` 先把 Swift helper 编译到 `internal/helperasset/OpenWithHelper.app` 再打进主二进制。运行时首次需要写入时，会把内嵌的 `OpenWithHelper.app` 释放到 `~/Library/Caches/openwith/OpenWithHelper.app`（按内容哈希幂等，`OPENWITH_CACHE_DIR` 可改位置）。也可以用 `OPENWITH_HELPER=/path/to/OpenWithHelper` 指定外部 helper（优先于内嵌）。
 
